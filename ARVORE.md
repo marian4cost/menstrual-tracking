@@ -116,9 +116,12 @@ ciclo_viva/
 │   ├── domain/
 │   │   ├── entities/
 │   │   │   ├── cycle_entity.dart
+│   │   │   ├── cycle_intelligence.dart
+│   │   │   ├── daily_log_catalog.dart
 │   │   │   ├── daily_log_entity.dart
 │   │   │   └── hourly_fertility_point.dart
 │   │   └── services/
+│   │       ├── cycle_intelligence_engine.dart
 │   │       └── cycle_prediction_engine.dart
 │   ├── presentation/
 │   │   ├── providers/
@@ -136,7 +139,9 @@ ciclo_viva/
 │   │       └── phase_colors.dart
 │   └── main.dart
 ├── test/
+│   ├── cycle_intelligence_engine_test.dart
 │   ├── cycle_prediction_engine_test.dart
+│   ├── daily_log_extended_test.dart
 │   ├── local_repository_test.dart
 │   ├── qa_calendar_test.dart
 │   ├── qa_storage_test.dart

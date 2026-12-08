@@ -49,3 +49,16 @@ O PDF fornecido serviu como referência fisiológica. Os limites numéricos e a 
 - [ASRM, Optimizing natural fertility](https://www.asrm.org/practice-guidance/practice-committee-documents/optimizing-natural-fertility-a-committee-opinion-2021/)
 
 A leitura visual dos anexos e a aplicação no tema estão em [REFERENCIAS_VISUAIS.md](REFERENCIAS_VISUAIS.md).
+
+## Inteligência do ciclo
+
+O catálogo de registros agrupa fluxo, sexo e libido, humor, sintomas, secreções, digestão, testes, atividade física e outros registros. Água e peso se juntam à temperatura basal e às notas. O Drift armazena os dados do diário na tabela existente, com um payload versionado. Registros da versão anterior continuam legíveis.
+
+O `CycleIntelligenceEngine` usa a duração do ciclo e a ovulação calculadas pelo motor existente. A nova curva horária retorna um índice educativo de 0 a 100 e a janela de referência de 120 horas antes a 24 horas depois da ovulação estimada. As curvas hormonais simulam perfis relativos de estrogênio, progesterona e LH. Os picos lúteos acompanham a duração estimada ou registrada dessa fase. As curvas têm escala de 0 a 100, sem correspondência com concentrações laboratoriais.
+
+Sugestões de planejamento são opcionais. O sinal de desaceleração depende de registros em pelo menos três ciclos completos, distribuídos ao longo de três meses, com recorrência de desconforto ou baixa energia nos últimos quatro dias. Um dia sem registro representa falta de observação. Padrões individuais ajudam a refletir sobre a rotina, sem inferir capacidade cognitiva ou desempenho.
+
+Esta etapa disponibiliza a camada de dados e o motor para integração futura nas telas.
+
+- [Endotext, The Normal Menstrual Cycle and the Control of Ovulation](https://www.ncbi.nlm.nih.gov/books/NBK279054/)
+- [Jang, Zhang e Elfenbein, 2025](https://doi.org/10.1371/journal.pone.0318576)
