@@ -15,6 +15,7 @@ void main() {
   testWidgets('configura o diário, salva LH e edita fluxo no celular', (
     tester,
   ) async {
+    final today = civilDate(DateTime.now());
     await initializeDateFormatting('pt_BR');
     final database = AppDatabase.forTesting(NativeDatabase.memory());
     final container = ProviderContainer(
@@ -35,36 +36,45 @@ void main() {
     await tester.tap(find.text('OK'));
     await tester.pumpAndSettle();
     final start = find.text('Começar');
-    await tester.scrollUntilVisible(start, 230);
+    await _reveal(tester, start, 230);
     await tester.tap(start);
     await tester.pumpAndSettle();
 
-    expect(find.text('Seu ciclo hoje'), findsOneWidget);
-    final trend = find.text('Tendência de concepção');
-    await tester.scrollUntilVisible(
-      trend,
-      200,
-      scrollable: find.byType(Scrollable).first,
+    await _waitFor(
+      tester,
+      () => find.text('Seu ciclo hoje').evaluate().isNotEmpty,
+      'onboarding saved',
     );
+    final trend = find.text('Tendência de concepção');
+    await _reveal(tester, trend, 200);
     expect(trend, findsOneWidget);
 
     final register = find.text('Registro diário');
-    await tester.scrollUntilVisible(
-      register,
-      -170,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await _reveal(tester, register, -170);
     await tester.tap(register);
     await tester.pumpAndSettle();
     final peak = find.text('Pico');
-    await tester.scrollUntilVisible(peak, 200);
+    await _reveal(tester, peak, 200);
     await tester.tap(peak);
     await tester.pumpAndSettle();
     final saveLog = find.text('Salvar meu registro');
-    await tester.scrollUntilVisible(saveLog, 280);
+    await _reveal(tester, saveLog, 280);
     await tester.tap(saveLog);
     await tester.pumpAndSettle();
 
+    await _waitFor(
+      tester,
+      () =>
+          container
+              .read(cycleDataProvider)
+              .asData
+              ?.value
+              .logs
+              .single
+              .lhTestResult ==
+          LhTestResult.peak,
+      'LH saved',
+    );
     final saved = container.read(cycleDataProvider).requireValue;
     expect(saved.logs.single.lhTestResult, LhTestResult.peak);
     expect(saved.cycles.single.lhBasedOvulation, isTrue);
@@ -72,11 +82,10 @@ void main() {
 
     await tester.tap(find.text('Calendário').last);
     await tester.pumpAndSettle();
-    final today = civilDate(DateTime.now());
     final cell = find.byKey(
       ValueKey('calendar-day-${today.toIso8601String()}'),
     );
-    await tester.tap(cell);
+    await tester.tap(cell.hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Dia 1 do ciclo'), findsOneWidget);
     expect(find.text('Tendência de concepção'), findsOneWidget);
@@ -84,24 +93,23 @@ void main() {
     await tester.pumpAndSettle();
 
     final editPeriod = find.text('Editar menstruação');
-    await tester.scrollUntilVisible(
-      editPeriod,
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await _reveal(tester, editPeriod, 150);
     await tester.tap(editPeriod);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(cell);
-    await tester.tap(cell);
+    await _reveal(tester, cell, -130);
+    await tester.tap(cell.hitTestable());
     await tester.pumpAndSettle();
     final saveDays = find.text('Salvar dias (1)');
-    await tester.scrollUntilVisible(
-      saveDays,
-      150,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await _reveal(tester, saveDays, 150);
     await tester.tap(saveDays);
     await tester.pumpAndSettle();
+    await _waitFor(
+      tester,
+      () =>
+          container.read(cycleDataProvider).asData?.value.cycles.isEmpty ??
+          false,
+      'flow removed',
+    );
     final edited = container.read(cycleDataProvider).requireValue;
     expect(edited.logs.single.flowIntensity, FlowIntensity.none);
     expect(edited.logs.single.lhTestResult, LhTestResult.peak);
@@ -114,4 +122,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Aviso médico'), findsOneWidget);
   });
+}
+
+Future<void> _reveal(WidgetTester tester, Finder target, double delta) async {
+  await tester.scrollUntilVisible(
+    target.hitTestable(),
+    delta,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.pumpAndSettle();
+  expect(target.hitTestable(), findsOneWidget);
+}
+
+Future<void> _waitFor(
+  WidgetTester tester,
+  bool Function() ready,
+  String event,
+) async {
+  for (var attempt = 0; attempt < 25 && !ready(); attempt++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue, reason: event);
 }

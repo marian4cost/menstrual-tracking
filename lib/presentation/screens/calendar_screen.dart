@@ -128,60 +128,73 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
         Card(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(7, 5, 7, 12),
-            child: TableCalendar<void>(
-              locale: 'pt_BR',
-              firstDay: DateTime(1900),
-              lastDay: DateTime(2200, 12, 31),
-              focusedDay: _focus,
-              currentDay: now,
-              startingDayOfWeek: StartingDayOfWeek.monday,
-              availableGestures: AvailableGestures.horizontalSwipe,
-              rowHeight: 47,
-              daysOfWeekHeight: 28,
-              sixWeekMonthsEnforced: true,
-              availableCalendarFormats: const {CalendarFormat.month: 'Mês'},
-              headerStyle: HeaderStyle(
-                titleCentered: true,
-                formatButtonVisible: false,
-                leftChevronIcon: const Icon(
-                  Icons.chevron_left,
-                  color: AppTheme.plum,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Align(
+                // Integer page widths keep month offsets exact on fractional DPRs.
+                child: SizedBox(
+                  width: constraints.maxWidth.floorToDouble(),
+                  child: TableCalendar<void>(
+                    locale: 'pt_BR',
+                    firstDay: DateTime(1900),
+                    lastDay: DateTime(2200, 12, 31),
+                    focusedDay: _focus,
+                    currentDay: now,
+                    startingDayOfWeek: StartingDayOfWeek.monday,
+                    availableGestures: AvailableGestures.horizontalSwipe,
+                    rowHeight: 47,
+                    daysOfWeekHeight: 28,
+                    sixWeekMonthsEnforced: true,
+                    availableCalendarFormats: const {
+                      CalendarFormat.month: 'Mês',
+                    },
+                    headerStyle: HeaderStyle(
+                      titleCentered: true,
+                      formatButtonVisible: false,
+                      leftChevronIcon: const Icon(
+                        Icons.chevron_left,
+                        color: AppTheme.plum,
+                      ),
+                      rightChevronIcon: const Icon(
+                        Icons.chevron_right,
+                        color: AppTheme.plum,
+                      ),
+                      titleTextStyle: type.titleMedium!,
+                      titleTextFormatter: (date, locale) =>
+                          DateFormat.yMMMM(locale).format(date),
+                    ),
+                    onPageChanged: (focused) =>
+                        setState(() => _focus = civilDate(focused)),
+                    onDaySelected: (selected, focused) =>
+                        _select(selected, focused, view, now),
+                    calendarBuilders: CalendarBuilders<void>(
+                      prioritizedBuilder: (context, day, focused) {
+                        final date = civilDate(day);
+                        final edit = _edits[date];
+                        final original = view.phaseOn(date);
+                        final phase = switch (edit) {
+                          true => CyclePhase.period,
+                          false => CyclePhase.unknown,
+                          null => original,
+                        };
+                        return _DayCell(
+                          key: ValueKey(
+                            'calendar-day-${date.toIso8601String()}',
+                          ),
+                          date: date,
+                          phase: phase,
+                          selected:
+                              _selected != null &&
+                              sameCivilDay(date, _selected!),
+                          today: sameCivilDay(date, now),
+                          outsideMonth: date.month != focused.month,
+                          faded: _editing && date.isAfter(civilDate(now)),
+                          edit: edit,
+                          log: view.logOn(date),
+                        );
+                      },
+                    ),
+                  ),
                 ),
-                rightChevronIcon: const Icon(
-                  Icons.chevron_right,
-                  color: AppTheme.plum,
-                ),
-                titleTextStyle: type.titleMedium!,
-                titleTextFormatter: (date, locale) =>
-                    DateFormat.yMMMM(locale).format(date),
-              ),
-              onPageChanged: (focused) =>
-                  setState(() => _focus = civilDate(focused)),
-              onDaySelected: (selected, focused) =>
-                  _select(selected, focused, view, now),
-              calendarBuilders: CalendarBuilders<void>(
-                prioritizedBuilder: (context, day, focused) {
-                  final date = civilDate(day);
-                  final edit = _edits[date];
-                  final original = view.phaseOn(date);
-                  final phase = switch (edit) {
-                    true => CyclePhase.period,
-                    false => CyclePhase.unknown,
-                    null => original,
-                  };
-                  return _DayCell(
-                    key: ValueKey('calendar-day-${date.toIso8601String()}'),
-                    date: date,
-                    phase: phase,
-                    selected:
-                        _selected != null && sameCivilDay(date, _selected!),
-                    today: sameCivilDay(date, now),
-                    outsideMonth: date.month != focused.month,
-                    faded: _editing && date.isAfter(civilDate(now)),
-                    edit: edit,
-                    log: view.logOn(date),
-                  );
-                },
               ),
             ),
           ),
