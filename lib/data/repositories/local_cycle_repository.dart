@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../core/date_utils.dart';
 import '../../domain/entities/cycle_entity.dart';
 import '../../domain/entities/daily_log_entity.dart';
 import '../../domain/services/cycle_prediction_engine.dart';
@@ -21,7 +22,7 @@ class CycleProfile {
   final CycleGoal goal;
 
   Map<String, Object> toJson() => {
-    'lastPeriodStart': _day(lastPeriodStart).toIso8601String(),
+    'lastPeriodStart': civilDate(lastPeriodStart).toIso8601String(),
     'averageCycleLength': averageCycleLength,
     'averageBleedingLength': averageBleedingLength,
     'goal': goal.name,
@@ -47,17 +48,6 @@ class LocalCycleData {
   final List<CycleEntity> cycles;
   final List<DailyLogEntity> logs;
 }
-
-DateTime _day(DateTime value) => DateTime(value.year, value.month, value.day);
-
-DateTime _plusDays(DateTime value, int days) =>
-    DateTime(value.year, value.month, value.day + days);
-
-int _daysBetween(DateTime from, DateTime to) => DateTime.utc(
-  to.year,
-  to.month,
-  to.day,
-).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
 
 bool _isPeriod(FlowIntensity flow) =>
     flow == FlowIntensity.light ||
@@ -114,7 +104,7 @@ class LocalCycleRepository {
   Future<void> setPeriodDays(Map<DateTime, bool> edits) =>
       database.transaction(() async {
         for (final edit in edits.entries) {
-          final date = _day(edit.key);
+          final date = civilDate(edit.key);
           final row = await (database.select(
             database.dailyLogRows,
           )..where((table) => table.date.equals(date))).getSingleOrNull();
@@ -142,7 +132,8 @@ class LocalCycleRepository {
           profile.averageCycleLength > 40 ||
           profile.averageBleedingLength < 1 ||
           profile.averageBleedingLength > 14 ||
-          _day(profile.lastPeriodStart).isAfter(_day(DateTime.now()))) {
+          civilDate(profile.lastPeriodStart)
+              .isAfter(civilDate(DateTime.now()))) {
         throw ArgumentError('Dados de ciclo inválidos.');
       }
       await database
@@ -154,7 +145,7 @@ class LocalCycleRepository {
             ),
           );
       // The entered date is observed. The average does not register extra flow.
-      final date = _day(profile.lastPeriodStart);
+      final date = civilDate(profile.lastPeriodStart);
       final row = await (database.select(
         database.dailyLogRows,
       )..where((table) => table.date.equals(date))).getSingleOrNull();
@@ -174,7 +165,7 @@ class LocalCycleRepository {
       .into(database.dailyLogRows)
       .insertOnConflictUpdate(
         DailyLogRowsCompanion.insert(
-          date: _day(log.date),
+          date: civilDate(log.date),
           payload: jsonEncode(_encodeLog(log)),
         ),
       )
@@ -196,9 +187,9 @@ class LocalCycleRepository {
     DateTime? previousBleeding;
     for (final log in logs.where((log) => _isPeriod(log.flowIntensity))) {
       if (starts.isEmpty ||
-          (_daysBetween(previousBleeding!, log.date) > 2 &&
-              _daysBetween(starts.last, log.date) >= 14)) {
-        starts.add(_day(log.date));
+          (civilDaysBetween(previousBleeding!, log.date) > 2 &&
+              civilDaysBetween(starts.last, log.date) >= 14)) {
+        starts.add(civilDate(log.date));
       }
       previousBleeding = log.date;
     }
@@ -248,7 +239,7 @@ class LocalCycleRepository {
 }
 
 Map<String, dynamic> _encodeLog(DailyLogEntity log) => {
-  'date': _day(log.date).toIso8601String(),
+  'date': civilDate(log.date).toIso8601String(),
   'flowIntensity': log.flowIntensity.name,
   'cervicalMucus': log.cervicalMucus.name,
   'lhTestResult': log.lhTestResult.name,
