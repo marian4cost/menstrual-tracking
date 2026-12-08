@@ -138,6 +138,8 @@ ciclo_viva/
 ├── test/
 │   ├── cycle_prediction_engine_test.dart
 │   ├── local_repository_test.dart
+│   ├── qa_calendar_test.dart
+│   ├── qa_storage_test.dart
 │   └── ui_layout_test.dart
 ├── .gitignore
 ├── .metadata
