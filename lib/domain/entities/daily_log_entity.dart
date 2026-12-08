@@ -1,3 +1,7 @@
+import 'daily_log_catalog.dart';
+
+export 'daily_log_catalog.dart';
+
 enum FlowIntensity { none, spotting, light, medium, heavy }
 
 enum CervicalMucus { none, dry, sticky, creamy, eggWhite }
@@ -18,6 +22,7 @@ class DailyLogEntity {
     this.moods = const [],
     this.notes = '',
     this.biomarkerRecordedAt,
+    this.details,
   });
 
   final DateTime date;
@@ -30,4 +35,7 @@ class DailyLogEntity {
   final List<String> moods;
   final String notes;
   final DateTime? biomarkerRecordedAt;
+
+  /// Extended fields. Null preserves stored details when using a legacy editor.
+  final DailyLogDetails? details;
 }

@@ -96,7 +96,71 @@ class LocalCycleRepository {
       });
 
   Future<void> saveLog(DailyLogEntity log) => database.transaction(() async {
-    await _putLog(log);
+    final row =
+        await (database.select(database.dailyLogRows)
+              ..where((table) => table.date.equals(civilDate(log.date))))
+            .getSingleOrNull();
+    final json = _encodeLog(log);
+    if (log.details == null && row != null) {
+      final previous = jsonDecode(row.payload) as Map<String, dynamic>;
+      json['details'] = previous['details'];
+      // A legacy editor can still edit cervical mucus. Keep its grouped value
+      // consistent if the previous record already had a discharge selection.
+      final details = json['details'] as Map<String, dynamic>?;
+      final selections = details?['selections'] as Map<String, dynamic>?;
+      if (selections != null) {
+        void sync(
+          String group,
+          String field,
+          List<String> ids,
+          bool Function(String) belongs,
+        ) {
+          if (selections.containsKey(group) && previous[field] != json[field]) {
+            selections[group] = [
+              ...(selections[group] as List<dynamic>).cast<String>().where(
+                (id) => !belongs(id),
+              ),
+              ...ids,
+            ];
+          }
+        }
+
+        sync(
+          'flow',
+          'flowIntensity',
+          log.flowIntensity == FlowIntensity.none
+              ? []
+              : [log.flowIntensity.name],
+          (_) => true,
+        );
+        sync('tests', 'lhTestResult', [
+          switch (log.lhTestResult) {
+            LhTestResult.notTested => 'lh_not_tested',
+            LhTestResult.negative => 'lh_negative',
+            _ => 'lh_positive',
+          },
+        ], (id) => id.startsWith('lh_'));
+        sync('sex_libido', 'intercourse', [
+          log.intercourse.name,
+        ], (id) => ['none', 'protected', 'unprotected'].contains(id));
+        if (selections.containsKey('discharge') &&
+            previous['cervicalMucus'] != json['cervicalMucus']) {
+          if (log.cervicalMucus == CervicalMucus.dry) {
+            selections.remove('discharge');
+          } else {
+            selections['discharge'] = [
+              switch (log.cervicalMucus) {
+                CervicalMucus.eggWhite => 'egg_white',
+                CervicalMucus.creamy => 'pasty',
+                CervicalMucus.sticky => 'sticky',
+                _ => 'none',
+              },
+            ];
+          }
+        }
+      }
+    }
+    await _putLog(_decodeLog(json));
     await _reconcile();
   });
 
@@ -112,15 +176,14 @@ class LocalCycleRepository {
               ? DailyLogEntity(date: date)
               : _decodeLog(jsonDecode(row.payload) as Map<String, dynamic>);
           final json = _encodeLog(previous);
-          json['flowIntensity'] =
-              (edit.value
-                      ? (_isPeriod(previous.flowIntensity)
-                            ? previous.flowIntensity
-                            : FlowIntensity.medium)
-                      : (_isPeriod(previous.flowIntensity)
-                            ? FlowIntensity.none
-                            : previous.flowIntensity))
-                  .name;
+          final flow = edit.value
+              ? (_isPeriod(previous.flowIntensity)
+                    ? previous.flowIntensity
+                    : FlowIntensity.medium)
+              : (_isPeriod(previous.flowIntensity)
+                    ? FlowIntensity.none
+                    : previous.flowIntensity);
+          _setFlow(json, flow);
           await _putLog(_decodeLog(json));
         }
         await _reconcile();
@@ -153,8 +216,8 @@ class LocalCycleRepository {
           ? DailyLogEntity(date: date)
           : _decodeLog(jsonDecode(row.payload) as Map<String, dynamic>);
       if (!_isPeriod(previous.flowIntensity)) {
-        final json = _encodeLog(previous)
-          ..['flowIntensity'] = FlowIntensity.medium.name;
+        final json = _encodeLog(previous);
+        _setFlow(json, FlowIntensity.medium);
         await _putLog(_decodeLog(json));
       }
       await _reconcile();
@@ -239,16 +302,24 @@ class LocalCycleRepository {
 }
 
 Map<String, dynamic> _encodeLog(DailyLogEntity log) => {
+  'payloadVersion': 2,
   'date': civilDate(log.date).toIso8601String(),
-  'flowIntensity': log.flowIntensity.name,
-  'cervicalMucus': log.cervicalMucus.name,
-  'lhTestResult': log.lhTestResult.name,
-  'basalBodyTemp': log.basalBodyTemp,
-  'intercourse': log.intercourse.name,
+  'flowIntensity': _effectiveFlow(log).name,
+  'cervicalMucus': _effectiveMucus(log).name,
+  'lhTestResult': _effectiveLh(log).name,
+  'basalBodyTemp': _validMetric(log.basalBodyTemp, 'Temperatura basal'),
+  'intercourse': _effectiveIntercourse(log).name,
   'symptoms': log.symptoms,
   'moods': log.moods,
   'notes': log.notes,
   'biomarkerRecordedAt': log.biomarkerRecordedAt?.toIso8601String(),
+  'details': log.details == null
+      ? null
+      : {
+          'selections': log.details!.selections,
+          'waterLiters': _validMetric(log.details!.waterLiters, 'Água'),
+          'weightKg': _validMetric(log.details!.weightKg, 'Peso'),
+        },
 };
 
 DailyLogEntity _decodeLog(Map<String, dynamic> json) => DailyLogEntity(
@@ -261,10 +332,95 @@ DailyLogEntity _decodeLog(Map<String, dynamic> json) => DailyLogEntity(
   symptoms: (json['symptoms'] as List<dynamic>).cast<String>(),
   moods: (json['moods'] as List<dynamic>).cast<String>(),
   notes: json['notes'] as String,
+  details: _decodeDetails(json['details'] as Map<String, dynamic>?),
   biomarkerRecordedAt: json['biomarkerRecordedAt'] == null
       ? null
       : DateTime.parse(json['biomarkerRecordedAt'] as String),
 );
+
+double? _validMetric(double? value, String name) {
+  if (value != null && (!value.isFinite || value < 0)) {
+    throw ArgumentError.value(value, name, 'Deve ser finito e não negativo.');
+  }
+  return value;
+}
+
+/// Keep the legacy field and its optional catalog mirror in sync on flow edits.
+void _setFlow(Map<String, dynamic> json, FlowIntensity flow) {
+  if (json['flowIntensity'] == flow.name) return;
+  json['flowIntensity'] = flow.name;
+  final details = json['details'] as Map<String, dynamic>?;
+  final selections = details?['selections'] as Map<String, dynamic>?;
+  if (details != null && selections != null && selections.containsKey('flow')) {
+    json['details'] = {
+      ...details,
+      'selections': {
+        ...selections,
+        'flow': flow == FlowIntensity.none ? <String>[] : [flow.name],
+      },
+    };
+  }
+}
+
+FlowIntensity _effectiveFlow(DailyLogEntity log) {
+  final values = log.details?.selections['flow'];
+  if (values == null) return log.flowIntensity;
+  for (final flow in [
+    FlowIntensity.heavy,
+    FlowIntensity.medium,
+    FlowIntensity.light,
+    FlowIntensity.spotting,
+  ]) {
+    if (values.contains(flow.name)) return flow;
+  }
+  return FlowIntensity.none;
+}
+
+LhTestResult _effectiveLh(DailyLogEntity log) {
+  final values = log.details?.selections['tests'];
+  if (values == null || !values.any((id) => id.startsWith('lh_'))) {
+    return log.lhTestResult;
+  }
+  if (values.contains('lh_positive')) {
+    return log.lhTestResult == LhTestResult.peak
+        ? LhTestResult.peak
+        : LhTestResult.positive;
+  }
+  if (values.contains('lh_negative')) return LhTestResult.negative;
+  return LhTestResult.notTested;
+}
+
+Intercourse _effectiveIntercourse(DailyLogEntity log) {
+  final values = log.details?.selections['sex_libido'];
+  if (values == null) return log.intercourse;
+  if (values.contains('unprotected')) return Intercourse.unprotected;
+  if (values.contains('protected')) return Intercourse.protected;
+  if (values.contains('none')) return Intercourse.none;
+  return log.intercourse;
+}
+
+CervicalMucus _effectiveMucus(DailyLogEntity log) {
+  final discharge = log.details?.selections['discharge'];
+  if (discharge == null) return log.cervicalMucus;
+  if (discharge.contains('egg_white')) return CervicalMucus.eggWhite;
+  if (discharge.contains('pasty')) return CervicalMucus.creamy;
+  if (discharge.contains('sticky')) return CervicalMucus.sticky;
+  return CervicalMucus.none;
+}
+
+DailyLogDetails? _decodeDetails(Map<String, dynamic>? json) => json == null
+    ? null
+    : DailyLogDetails(
+        selections: Map.unmodifiable({
+          for (final entry
+              in (json['selections'] as Map<String, dynamic>? ?? {}).entries)
+            entry.key: List<String>.unmodifiable(
+              (entry.value as List<dynamic>).cast<String>(),
+            ),
+        }),
+        waterLiters: (json['waterLiters'] as num?)?.toDouble(),
+        weightKg: (json['weightKg'] as num?)?.toDouble(),
+      );
 
 Map<String, dynamic> _encodeCycle(CycleEntity cycle) => {
   'id': cycle.id,
