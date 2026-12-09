@@ -530,6 +530,8 @@ class _DayPlanningCard extends StatelessWidget {
                 Icon(
                   energy.suggestSlowingDown
                       ? Icons.spa_outlined
+                      : energy.hasRecurringHigherEnergy
+                      ? Icons.bolt_outlined
                       : Icons.wb_twilight,
                   color: phase.color,
                 ),
@@ -544,7 +546,7 @@ class _DayPlanningCard extends StatelessWidget {
             ),
             const SizedBox(height: 9),
             Text(
-              energy.suggestSlowingDown
+              energy.suggestSlowingDown || energy.hasRecurringHigherEnergy
                   ? energy.message
                   : insight.optionalSuggestion,
               style: type.bodyMedium,

@@ -77,6 +77,20 @@ class CycleIntelligenceEngine {
     List<CycleEntity> history = const [],
     List<DailyLogEntity> logs = const [],
   }) {
+    return _dayInsight(
+      targetDate: targetDate,
+      cycle: cycle,
+      menstrualDays: _menstrualDays(cycle, history, logs),
+      energyHistory: _summarizeEnergy(cycle, history, logs),
+    );
+  }
+
+  CycleDayInsight _dayInsight({
+    required DateTime targetDate,
+    required CycleEntity cycle,
+    required int menstrualDays,
+    required _EnergyHistory energyHistory,
+  }) {
     final length = _length(cycle);
     final day = civilDaysBetween(cycle.startDate, targetDate);
     if (length <= 0 || day < 0 || day >= length) {
@@ -93,7 +107,6 @@ class CycleIntelligenceEngine {
     final lutealTime = fromOvulation > 0 && lutealDuration > 0
         ? sinceOvulation.inMicroseconds / lutealDuration * 14
         : fromOvulation;
-    final menstrualDays = _menstrualDays(cycle, history, logs);
     final phase = day < menstrualDays
         ? IntelligenceCyclePhase.menstrual
         : fromOvulation >= -1.5 && fromOvulation <= 1
@@ -106,7 +119,7 @@ class CycleIntelligenceEngine {
       cycleDay: day + 1,
       phase: phase,
       hormones: _hormones(fromOvulation, lutealTime),
-      energy: _energy(targetDate, cycle, history, logs),
+      energy: _energy(targetDate, cycle, energyHistory),
       optionalSuggestion: switch (phase) {
         IntelligenceCyclePhase.menstrual =>
           'Se fizer sentido para você, reserve pausas e autocuidado; '
@@ -128,22 +141,24 @@ class CycleIntelligenceEngine {
     required CycleEntity cycle,
     List<CycleEntity> history = const [],
     List<DailyLogEntity> logs = const [],
-  }) => List.unmodifiable(
-    List.generate(
-      _length(cycle),
-      (i) => insightForDate(
-        targetDate: DateTime(
-          cycle.startDate.year,
-          cycle.startDate.month,
-          cycle.startDate.day + i,
-          12,
+  }) {
+    final menstrualDays = _menstrualDays(cycle, history, logs);
+    final energyHistory = _summarizeEnergy(cycle, history, logs);
+    return List.unmodifiable([
+      for (var i = 0; i < _length(cycle); i++)
+        _dayInsight(
+          targetDate: DateTime(
+            cycle.startDate.year,
+            cycle.startDate.month,
+            cycle.startDate.day + i,
+            12,
+          ),
+          cycle: cycle,
+          menstrualDays: menstrualDays,
+          energyHistory: energyHistory,
         ),
-        cycle: cycle,
-        history: history,
-        logs: logs,
-      ),
-    ),
-  );
+    ]);
+  }
 
   int _length(CycleEntity cycle) => cycle.endDate == null
       ? cycle.cycleLength
@@ -228,44 +243,80 @@ class CycleIntelligenceEngine {
     return anchors.last[1];
   }
 
-  EnergyInsight _energy(
-    DateTime target,
+  _EnergyHistory _summarizeEnergy(
     CycleEntity cycle,
     List<CycleEntity> history,
     List<DailyLogEntity> logs,
   ) {
-    // Forecasts use only completed cycles and observations before this cycle.
-    final completed = history
-        .where(
-          (c) =>
-              c.endDate != null &&
-              !c.endDate!.isAfter(cycle.startDate) &&
-              _length(c) > 0,
-        )
-        .toList();
-    final observed =
-        logs
-            .where(
-              (l) =>
-                  l.date.isBefore(cycle.startDate) &&
-                  completed.any((c) => _contains(c, l.date)),
-            )
-            .toList()
-          ..sort((a, b) => a.date.compareTo(b.date));
-    final observedCycles = completed
-        .where((c) => observed.any((l) => _contains(c, l.date)))
-        .toList();
-    final enoughMonths =
-        observed.length >= 2 &&
-        !observed.last.date.isBefore(
-          DateTime(
-            observed.first.date.year,
-            observed.first.date.month + 3,
-            observed.first.date.day,
-          ),
-        );
-    final enough = observedCycles.length >= 3 && enoughMonths;
-    if (!enough) {
+    final completed = <DateTime, CycleEntity>{
+      for (final item in history)
+        if (item.endDate != null &&
+            civilDaysBetween(item.endDate!, cycle.startDate) >= 0 &&
+            _length(item) > 0)
+          civilDate(item.startDate): item,
+    };
+    if (completed.length < 3) return const _EnergyHistory();
+
+    DateTime? first;
+    DateTime? last;
+    var observedCycles = 0;
+    var slowdownCycles = 0;
+    final higherCyclesByOffset = <int, int>{};
+
+    for (final item in completed.values) {
+      final observed = logs.where((log) => _contains(item, log.date));
+      if (observed.isEmpty) continue;
+      observedCycles++;
+      final higherOffsets = <int>{};
+      final lowerOffsets = <int>{};
+      var nearingPeriodDiscomfort = false;
+      final ovulation =
+          item.confirmedOvulationDate ?? item.predictedOvulationDate;
+      for (final log in observed) {
+        if (first == null || log.date.isBefore(first)) first = log.date;
+        if (last == null || log.date.isAfter(last)) last = log.date;
+        final signals = _signals(log).map(_normalizeSignal).toSet();
+        final offset = civilDaysBetween(ovulation, log.date);
+        if (signals.any(_lowSignals.contains)) {
+          lowerOffsets.add(offset);
+          final daysLeft = civilDaysBetween(log.date, item.endDate!);
+          if (daysLeft >= 1 && daysLeft <= 4) nearingPeriodDiscomfort = true;
+        }
+        if (signals.any(_higherSignals.contains)) {
+          higherOffsets.addAll([offset - 1, offset, offset + 1]);
+        }
+      }
+      if (nearingPeriodDiscomfort) slowdownCycles++;
+      // A cycle casts at most one vote per matching day. An explicit lower
+      // energy report in the same window rules out a higher-energy inference.
+      for (final offset in higherOffsets) {
+        if (lowerOffsets.any((other) => (offset - other).abs() <= 1)) continue;
+        higherCyclesByOffset.update(offset, (n) => n + 1, ifAbsent: () => 1);
+      }
+    }
+
+    final earliest = first;
+    final newest = last;
+    final sufficient =
+        observedCycles >= 3 &&
+        earliest != null &&
+        newest != null &&
+        !civilDate(
+          newest,
+        ).isBefore(DateTime(earliest.year, earliest.month + 3, earliest.day));
+    return _EnergyHistory(
+      sufficient: sufficient,
+      slowdownCycles: slowdownCycles,
+      higherCyclesByOffset: higherCyclesByOffset,
+    );
+  }
+
+  EnergyInsight _energy(
+    DateTime target,
+    CycleEntity cycle,
+    _EnergyHistory history,
+  ) {
+    if (!history.sufficient) {
       return const EnergyInsight(
         hasSufficientObservations: false,
         supportingCycles: 0,
@@ -276,26 +327,29 @@ class CycleIntelligenceEngine {
     }
     final remaining =
         _length(cycle) - civilDaysBetween(cycle.startDate, target);
-    final supporting = observedCycles
-        .where(
-          (c) => observed.any((l) {
-            final pastRemaining = civilDaysBetween(l.date, c.endDate!);
-            return _contains(c, l.date) &&
-                pastRemaining >= 1 &&
-                pastRemaining <= 4 &&
-                _signals(l).any(_lowEnergySignal);
-          }),
-        )
-        .length;
-    final slowdown = remaining >= 1 && remaining <= 4 && supporting >= 3;
+    final slowdown =
+        remaining >= 1 && remaining <= 4 && history.slowdownCycles >= 3;
+    final ovulation =
+        cycle.confirmedOvulationDate ?? cycle.predictedOvulationDate;
+    final offset = civilDaysBetween(ovulation, target);
+    final higherCycles = history.higherCyclesByOffset[offset] ?? 0;
+    final higher = !slowdown && higherCycles >= 3;
     return EnergyInsight(
       hasSufficientObservations: true,
-      supportingCycles: supporting,
-      relativeIndex: slowdown ? 35 : null,
+      supportingCycles: higher ? higherCycles : history.slowdownCycles,
+      relativeIndex: slowdown
+          ? 35
+          : higher
+          ? 65
+          : null,
       suggestSlowingDown: slowdown,
+      hasRecurringHigherEnergy: higher,
       message: slowdown
-          ? 'Você registrou desconforto ou pouca energia no final de $supporting '
+          ? 'Você registrou desconforto ou pouca energia no final de ${history.slowdownCycles} '
                 'ciclos. Se desejar, reserve pausas; isso não prevê sua capacidade.'
+          : higher
+          ? 'Você relatou mais disposição em dias parecidos de $higherCycles '
+                'ciclos. Ajuste seus planos ao que estiver sentindo hoje.'
           : 'Ainda não há padrão recorrente suficiente para este dia. '
                 'Dias sem registro não indicam ausência de sintomas.',
     );
@@ -322,7 +376,7 @@ class CycleIntelligenceEngine {
     return values;
   }
 
-  bool _lowEnergySignal(String value) {
+  String _normalizeSignal(String value) {
     var normalized = value.toLowerCase().trim();
     const accents = {
       'á': 'a',
@@ -339,20 +393,40 @@ class CycleIntelligenceEngine {
       'ç': 'c',
     };
     accents.forEach((a, b) => normalized = normalized.replaceAll(a, b));
-    normalized = normalized.replaceAll(RegExp(r'\s+'), ' ');
-    return const {
-      'fadiga',
-      'fadigas',
-      'colica',
-      'colicas',
-      'pouca energia',
-      'baixa energia',
-      'low_energy',
-      'cramps',
-      'fatigue',
-      'cansaco',
-      'cansada',
-      'cansado',
-    }.contains(normalized);
+    return normalized.replaceAll(RegExp(r'\s+'), ' ');
   }
+
+  static const _lowSignals = {
+    'fadiga',
+    'fadigas',
+    'colica',
+    'colicas',
+    'pouca energia',
+    'baixa energia',
+    'low_energy',
+    'cramps',
+    'fatigue',
+    'cansaco',
+    'cansada',
+    'cansado',
+  };
+
+  static const _higherSignals = {
+    'energetic',
+    'energetica',
+    'disposta',
+    'muita energia',
+  };
+}
+
+class _EnergyHistory {
+  const _EnergyHistory({
+    this.sufficient = false,
+    this.slowdownCycles = 0,
+    this.higherCyclesByOffset = const {},
+  });
+
+  final bool sufficient;
+  final int slowdownCycles;
+  final Map<int, int> higherCyclesByOffset;
 }

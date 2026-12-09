@@ -225,6 +225,7 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
                             edit: edit,
                             log: view.logOn(date),
                             slowDown: view.suggestsSlowingDown(date),
+                            higherEnergy: view.hasHigherEnergyPattern(date),
                           );
                         },
                       ),
@@ -275,6 +276,19 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
             Expanded(
               child: Text(
                 'Dia de desacelerar · padrão pessoal',
+                style: type.labelSmall,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            const Icon(Icons.bolt_outlined, size: 14, color: AppTheme.fertile),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                'Disposição recorrente · padrão pessoal',
                 style: type.labelSmall,
               ),
             ),
@@ -386,7 +400,17 @@ class _MonthTile extends StatelessWidget {
     );
     final phases = [for (final date in days) view.phaseOn(date)];
     final slowDays = [for (final date in days) view.suggestsSlowingDown(date)];
+    final highDays = [
+      for (var i = 0; i < days.length; i++)
+        !slowDays[i] && view.hasHigherEnergyPattern(days[i]),
+    ];
     final summaries = <String>[];
+    final highCount = highDays.where((value) => value).length;
+    if (highCount > 0) {
+      summaries.add(
+        '$highCount dias com disposição recorrente, padrão pessoal',
+      );
+    }
     final slowCount = slowDays.where((value) => value).length;
     if (slowCount > 0) {
       summaries.add('$slowCount dias de desacelerar, padrão pessoal');
@@ -449,6 +473,7 @@ class _MonthTile extends StatelessWidget {
                               days,
                               phases,
                               slowDays,
+                              highDays,
                             ),
                           ),
                       ],
@@ -467,6 +492,7 @@ class _MonthTile extends StatelessWidget {
     List<DateTime> days,
     List<CyclePhase> phases,
     List<bool> slowDays,
+    List<bool> highDays,
   ) {
     if (index < 0 || index >= days.length) return const SizedBox.shrink();
     final date = days[index];
@@ -517,6 +543,12 @@ class _MonthTile extends StatelessWidget {
                   Icons.spa_outlined,
                   size: 5,
                   color: AppTheme.lilacInk,
+                )
+              else if (highDays[index])
+                const Icon(
+                  Icons.bolt_outlined,
+                  size: 5,
+                  color: AppTheme.fertile,
                 ),
             ],
           ),
@@ -538,6 +570,7 @@ class _DayCell extends StatelessWidget {
     required this.edit,
     required this.log,
     required this.slowDown,
+    required this.higherEnergy,
   });
 
   final DateTime date;
@@ -549,6 +582,7 @@ class _DayCell extends StatelessWidget {
   final bool? edit;
   final DailyLogEntity? log;
   final bool slowDown;
+  final bool higherEnergy;
 
   @override
   Widget build(BuildContext context) {
@@ -571,7 +605,11 @@ class _DayCell extends StatelessWidget {
       button: true,
       selected: selected,
       label:
-          '$dateLabel. ${phase.label}${detail.isEmpty ? '' : '. $detail'}${slowDown ? '. Dia de desacelerar, padrão pessoal' : ''}',
+          '$dateLabel. ${phase.label}${detail.isEmpty ? '' : '. $detail'}${slowDown
+              ? '. Dia de desacelerar, padrão pessoal'
+              : higherEnergy
+              ? '. Disposição recorrente, padrão pessoal'
+              : ''}',
       excludeSemantics: true,
       child: Opacity(
         opacity: faded
@@ -627,6 +665,12 @@ class _DayCell extends StatelessWidget {
                       Icons.spa_outlined,
                       size: 9,
                       color: AppTheme.lilacInk,
+                    )
+                  else if (higherEnergy)
+                    const Icon(
+                      Icons.bolt_outlined,
+                      size: 9,
+                      color: AppTheme.fertile,
                     ),
                   for (final (color, _) in markers)
                     Container(
@@ -765,6 +809,7 @@ class _DayDetails extends ConsumerWidget {
     final cycle = view.cycleOn(day);
     final phase = view.phaseOn(day, cycle);
     final log = view.logOn(day);
+    final energy = view.intelligenceOn(day, cycle)?.energy;
     final type = Theme.of(context).textTheme;
     return DraggableScrollableSheet(
       expand: false,
@@ -804,14 +849,21 @@ class _DayDetails extends ConsumerWidget {
             const Text(
               'Sem início de ciclo registrado para estimar a tendência neste dia.',
             ),
-          if (view.intelligenceOn(day, cycle)?.energy.suggestSlowingDown ??
-              false) ...[
+          if (energy?.suggestSlowingDown ?? false) ...[
             const SizedBox(height: 14),
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.spa_outlined, color: AppTheme.lilacInk),
               title: const Text('Dia de desacelerar'),
-              subtitle: Text(view.intelligenceOn(day, cycle)!.energy.message),
+              subtitle: Text(energy!.message),
+            ),
+          ] else if (energy?.hasRecurringHigherEnergy ?? false) ...[
+            const SizedBox(height: 14),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.bolt_outlined, color: AppTheme.fertile),
+              title: const Text('Disposição recorrente'),
+              subtitle: Text(energy!.message),
             ),
           ],
           const SizedBox(height: 17),

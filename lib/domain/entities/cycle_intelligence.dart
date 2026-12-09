@@ -42,6 +42,7 @@ class EnergyInsight {
     required this.message,
     this.relativeIndex,
     this.suggestSlowingDown = false,
+    this.hasRecurringHigherEnergy = false,
   });
   final bool hasSufficientObservations;
   final int supportingCycles;
@@ -49,6 +50,7 @@ class EnergyInsight {
   /// Relative record-based indicator; null means no supported personal pattern.
   final double? relativeIndex;
   final bool suggestSlowingDown;
+  final bool hasRecurringHigherEnergy;
   final String message;
 }
 

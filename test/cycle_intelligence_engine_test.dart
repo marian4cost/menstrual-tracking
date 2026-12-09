@@ -143,6 +143,50 @@ void main() {
         symptoms: [i.isEven ? 'Cólica' : '  COLICAS  '],
       ),
   ];
+  test('higher energy needs explicit recurrence on comparable cycle days', () {
+    final energetic = [
+      DailyLogEntity(date: DateTime(2026, 1, 1)),
+      for (final past in history.take(3))
+        DailyLogEntity(
+          date: past.predictedOvulationDate,
+          details: const DailyLogDetails(
+            selections: {
+              'moods': ['energetic'],
+            },
+          ),
+        ),
+      DailyLogEntity(
+        date: history.last.predictedOvulationDate,
+        moods: const ['Energética', 'Disposta'],
+      ),
+    ];
+    EnergyInsight at(DateTime date, List<DailyLogEntity> observed) => engine
+        .insightForDate(
+          targetDate: date,
+          cycle: current,
+          history: history,
+          logs: observed,
+        )
+        .energy;
+    final day = current.predictedOvulationDate;
+    final matching = at(day, energetic);
+    expect(matching.hasRecurringHigherEnergy, isTrue);
+    expect(matching.supportingCycles, 4);
+    expect(matching.relativeIndex, 65);
+    expect(
+      at(addCivilDays(day, 3), energetic).hasRecurringHigherEnergy,
+      isFalse,
+    );
+    final conflicting = [
+      ...energetic,
+      for (final past in history.take(2))
+        DailyLogEntity(
+          date: addCivilDays(past.predictedOvulationDate, 1),
+          moods: const ['Pouca energia'],
+        ),
+    ];
+    expect(at(day, conflicting).hasRecurringHigherEnergy, isFalse);
+  });
   test('requires three completed observed cycles AND three months', () {
     final target = DateTime(2026, 5, 27);
     final insufficient = engine

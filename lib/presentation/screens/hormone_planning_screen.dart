@@ -64,6 +64,13 @@ class _HormonePlanningScreenState extends ConsumerState<HormonePlanningScreen> {
             final curve = cycle == null
                 ? const <CycleDayInsight>[]
                 : view.intelligenceCurve(cycle);
+            final signaledDays = curve
+                .where(
+                  (day) =>
+                      day.energy.suggestSlowingDown ||
+                      day.energy.hasRecurringHigherEnergy,
+                )
+                .toList();
             final today = civilDate(DateTime.now());
             return ListView(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
@@ -195,16 +202,56 @@ class _HormonePlanningScreenState extends ConsumerState<HormonePlanningScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (insight.energy.relativeIndex != null) ...[
+                        if (signaledDays.isNotEmpty) ...[
+                          const Text(
+                            'Sinais pessoais neste ciclo',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 8),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final day in signaledDays)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      selected: sameCivilDay(
+                                        day.date,
+                                        _selected,
+                                      ),
+                                      avatar: Icon(
+                                        day.energy.suggestSlowingDown
+                                            ? Icons.self_improvement_outlined
+                                            : Icons.bolt_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        '${_shortDate(day.date)} · '
+                                        '${_energySignalLabel(day.energy)}',
+                                      ),
+                                      onSelected: (_) => setState(
+                                        () => _selected = civilDate(day.date),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        if (insight.energy.suggestSlowingDown ||
+                            insight.energy.hasRecurringHigherEnergy) ...[
                           Chip(
-                            avatar: const Icon(
-                              Icons.self_improvement_outlined,
+                            avatar: Icon(
+                              insight.energy.suggestSlowingDown
+                                  ? Icons.self_improvement_outlined
+                                  : Icons.bolt_outlined,
                               size: 18,
                             ),
                             label: Text(
-                              insight.energy.suggestSlowingDown
-                                  ? 'Considere reservar pausas'
-                                  : 'Padrão pessoal observado',
+                              '${_shortDate(insight.date)} · '
+                              '${_energySignalLabel(insight.energy)}',
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -453,3 +500,10 @@ String _phaseName(IntelligenceCyclePhase phase) => switch (phase) {
 String _shortDate(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
 String _fullDate(DateTime d) => '${_shortDate(d)}/${d.year}';
+
+String _energySignalLabel(EnergyInsight energy) =>
+    energy.suggestSlowingDown && energy.hasRecurringHigherEnergy
+    ? 'Pausas e disposição registradas'
+    : energy.suggestSlowingDown
+    ? 'Considere reservar pausas'
+    : 'Disposição recorrente';

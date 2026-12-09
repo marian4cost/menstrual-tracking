@@ -38,7 +38,8 @@ class CycleView {
   final LocalCycleData data;
   final Map<DateTime, DailyLogEntity> _logs;
   final List<CycleEntity> _completedCycles;
-  final _slowdownByCycle = <DateTime, bool>{};
+  final _cyclesByDay = <DateTime, CycleEntity?>{};
+  final _intelligenceByCycle = <DateTime, List<CycleDayInsight>>{};
   static const _engine = CyclePredictionEngine();
   static const _intelligence = CycleIntelligenceEngine();
 
@@ -46,6 +47,10 @@ class CycleView {
 
   CycleEntity? cycleOn(DateTime date) {
     final day = civilDate(date);
+    return _cyclesByDay.putIfAbsent(day, () => _findCycle(day));
+  }
+
+  CycleEntity? _findCycle(DateTime day) {
     for (final cycle in data.cycles.reversed) {
       if (day.isBefore(civilDate(cycle.startDate))) continue;
       final end = cycle.endDate;
@@ -131,20 +136,19 @@ class CycleView {
   CycleDayInsight? intelligenceOn(DateTime date, [CycleEntity? resolved]) {
     final cycle = resolved ?? cycleOn(date);
     if (cycle == null) return null;
-    final sample = DateTime(date.year, date.month, date.day, 12);
-    return _intelligence.insightForDate(
-      targetDate: sample,
-      cycle: _planningCycle(cycle),
-      history: _completedCycles,
-      logs: data.logs,
-    );
+    final index = civilDaysBetween(cycle.startDate, date);
+    final curve = intelligenceCurve(cycle);
+    return index >= 0 && index < curve.length ? curve[index] : null;
   }
 
   List<CycleDayInsight> intelligenceCurve(CycleEntity cycle) =>
-      _intelligence.hormoneCurve(
-        cycle: _planningCycle(cycle),
-        history: _completedCycles,
-        logs: data.logs,
+      _intelligenceByCycle.putIfAbsent(
+        civilDate(cycle.startDate),
+        () => _intelligence.hormoneCurve(
+          cycle: _planningCycle(cycle),
+          history: _completedCycles,
+          logs: data.logs,
+        ),
       );
 
   bool suggestsSlowingDown(DateTime date, [CycleEntity? resolved]) {
@@ -152,11 +156,11 @@ class CycleView {
     if (cycle == null) return false;
     final days = civilDaysBetween(date, nextPeriod(cycle));
     if (days < 1 || days > 4) return false;
-    return _slowdownByCycle.putIfAbsent(
-      civilDate(cycle.startDate),
-      () => intelligenceOn(date, cycle)?.energy.suggestSlowingDown ?? false,
-    );
+    return intelligenceOn(date, cycle)?.energy.suggestSlowingDown ?? false;
   }
+
+  bool hasHigherEnergyPattern(DateTime date, [CycleEntity? resolved]) =>
+      intelligenceOn(date, resolved)?.energy.hasRecurringHigherEnergy ?? false;
 
   CycleEntity _planningCycle(CycleEntity cycle) {
     final length = civilDaysBetween(cycle.startDate, nextPeriod(cycle));
