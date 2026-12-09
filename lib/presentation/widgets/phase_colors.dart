@@ -10,7 +10,7 @@ extension PhaseColors on CyclePhase {
     CyclePhase.ovulation ||
     CyclePhase.thermal => AppTheme.fertile,
     CyclePhase.luteal => AppTheme.lilacInk,
-    CyclePhase.follicular => AppTheme.plum,
+    CyclePhase.follicular => AppTheme.follicular,
     CyclePhase.unknown => AppTheme.muted,
   };
 
@@ -20,7 +20,17 @@ extension PhaseColors on CyclePhase {
     CyclePhase.ovulation ||
     CyclePhase.thermal => AppTheme.fertileSoft,
     CyclePhase.luteal => AppTheme.lavender,
-    CyclePhase.follicular => AppTheme.peach,
+    CyclePhase.follicular => AppTheme.follicularSoft,
     CyclePhase.unknown => Colors.white,
+  };
+
+  Color get accent => switch (this) {
+    CyclePhase.period || CyclePhase.predictedPeriod => AppTheme.flowAccent,
+    CyclePhase.fertile ||
+    CyclePhase.ovulation ||
+    CyclePhase.thermal => AppTheme.fertileAccent,
+    CyclePhase.luteal => AppTheme.lutealAccent,
+    CyclePhase.follicular => AppTheme.follicularAccent,
+    CyclePhase.unknown => AppTheme.muted,
   };
 }

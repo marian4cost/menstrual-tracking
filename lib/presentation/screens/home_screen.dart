@@ -1,16 +1,19 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/date_utils.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/entities/cycle_intelligence.dart';
 import '../providers/cycle_providers.dart';
 import '../providers/cycle_view.dart';
 import '../widgets/fertility_trend.dart';
 import '../widgets/phase_colors.dart';
 import 'daily_log_screen.dart';
+import 'hormone_planning_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key, this.onEditPeriod});
@@ -35,6 +38,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final isFuture = day.isAfter(civilDate(now));
     final cycle = view.cycleOn(day);
     final phase = view.phaseOn(day, cycle);
+    final insight = view.intelligenceOn(day, cycle);
     final dayNumber = cycle == null
         ? null
         : civilDaysBetween(cycle.startDate, day) + 1;
@@ -69,7 +73,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           day: day,
           now: now,
           view: view,
-          onSelect: (date) => setState(() => _selected = date),
+          onSelect: (date) {
+            HapticFeedback.selectionClick();
+            setState(() => _selected = date);
+          },
         ),
         const SizedBox(height: 16),
         DecoratedBox(
@@ -77,6 +84,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             gradient: AppTheme.heroGradient,
             borderRadius: BorderRadius.circular(28),
             border: Border.all(color: AppTheme.border),
+            boxShadow: const [AppTheme.softShadow],
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 17, 12, 17),
@@ -132,11 +140,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         const SizedBox(height: 16),
         if (cycle != null)
           FertilityTrend(
-            reference: view.point(
+            reference: view.fertilityAt(
               isToday ? now : DateTime(day.year, day.month, day.day, 12),
               cycle,
             ),
-            points: view.hours(day, cycle),
+            points: view.fertilityHours(day, cycle),
             isToday: isToday,
             thermalShift: view.windowClosed(isToday ? now : day, cycle),
           )
@@ -149,6 +157,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
           ),
+        if (insight != null) ...[
+          const SizedBox(height: 16),
+          _DayPlanningCard(insight: insight, phase: phase),
+        ],
         const SizedBox(height: 21),
         Text('Insights diários', style: type.titleLarge),
         const SizedBox(height: 11),
@@ -382,18 +394,24 @@ class _CycleDial extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
+    final progress = day == null ? 0.0 : (day! / length).clamp(0.0, 1.0);
     return Semantics(
       button: day != null,
       child: InkWell(
         onTap: day == null ? null : onTap,
         customBorder: const CircleBorder(),
         child: SizedBox(
-          width: 190,
-          height: 190,
-          child: CustomPaint(
-            painter: _CycleRing(
-              progress: day == null ? 0 : (day! / length).clamp(0.0, 1.0),
-              color: phase.color,
+          width: 208,
+          height: 208,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: progress),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 330),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, child) => CustomPaint(
+              painter: _CycleRing(progress: value, color: phase.accent),
+              child: child,
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
@@ -460,18 +478,27 @@ class _CycleRing extends CustomPainter {
       radius - 7,
       Paint()..color = const Color(0xABFFFFFF),
     );
-    final line = Paint()
+    final track = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5
+      ..strokeWidth = 6
       ..strokeCap = StrokeCap.round;
-    canvas.drawCircle(center, radius, line..color = const Color(0xFFCFAEBA));
+    for (var segment = 0; segment < 28; segment++) {
+      final slice = 2 * math.pi / 28;
+      canvas.drawArc(
+        ring,
+        -math.pi / 2 + segment * slice,
+        slice * .42,
+        false,
+        track..color = color.withValues(alpha: .20),
+      );
+    }
     if (progress > 0) {
       canvas.drawArc(
         ring,
         -math.pi / 2,
         2 * math.pi * progress,
         false,
-        line..color = color,
+        track..color = color,
       );
     }
   }
@@ -479,6 +506,71 @@ class _CycleRing extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CycleRing oldDelegate) =>
       progress != oldDelegate.progress || color != oldDelegate.color;
+}
+
+class _DayPlanningCard extends StatelessWidget {
+  const _DayPlanningCard({required this.insight, required this.phase});
+
+  final CycleDayInsight insight;
+  final CyclePhase phase;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    final energy = insight.energy;
+    return Card(
+      color: phase.fill,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(17, 17, 17, 11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  energy.suggestSlowingDown
+                      ? Icons.spa_outlined
+                      : Icons.wb_twilight,
+                  color: phase.color,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    'Energia e tarefas do dia',
+                    style: type.titleMedium,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            Text(
+              energy.suggestSlowingDown
+                  ? energy.message
+                  : insight.optionalSuggestion,
+              style: type.bodyMedium,
+            ),
+            if (!energy.hasSufficientObservations) ...[
+              const SizedBox(height: 6),
+              Text(
+                'A leitura pessoal aparece com mais registros.',
+                style: type.bodySmall,
+              ),
+            ],
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      HormonePlanningScreen(initialDate: insight.date),
+                ),
+              ),
+              icon: const Icon(Icons.stacked_line_chart),
+              label: const Text('Curvas hormonais e planejamento'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _Insights extends StatelessWidget {

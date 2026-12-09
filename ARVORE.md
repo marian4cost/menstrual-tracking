@@ -45,6 +45,10 @@ ciclo_viva/
 │   ├── build.gradle.kts
 │   ├── gradle.properties
 │   └── settings.gradle.kts
+├── assets/
+│   └── fonts/
+│       ├── OFL-Outfit.txt
+│       └── Outfit.ttf
 ├── integration_test/
 │   └── lume_flow_test.dart
 ├── ios/
@@ -132,6 +136,7 @@ ciclo_viva/
 │   │   │   ├── calendar_screen.dart
 │   │   │   ├── daily_log_screen.dart
 │   │   │   ├── home_screen.dart
+│   │   │   ├── hormone_planning_screen.dart
 │   │   │   ├── onboarding_screen.dart
 │   │   │   └── settings_screen.dart
 │   │   └── widgets/
@@ -139,11 +144,13 @@ ciclo_viva/
 │   │       └── phase_colors.dart
 │   └── main.dart
 ├── test/
+│   ├── calendar_year_test.dart
 │   ├── cycle_intelligence_engine_test.dart
 │   ├── cycle_prediction_engine_test.dart
 │   ├── daily_log_extended_test.dart
 │   ├── local_repository_test.dart
 │   ├── qa_calendar_test.dart
+│   ├── qa_daily_log_screen_test.dart
 │   ├── qa_storage_test.dart
 │   └── ui_layout_test.dart
 ├── .gitignore

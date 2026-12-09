@@ -1,4 +1,6 @@
 import '../../core/date_utils.dart';
+import '../../domain/entities/cycle_intelligence.dart';
+import '../../domain/services/cycle_intelligence_engine.dart';
 import '../../domain/services/cycle_prediction_engine.dart';
 import 'cycle_providers.dart';
 
@@ -36,7 +38,9 @@ class CycleView {
   final LocalCycleData data;
   final Map<DateTime, DailyLogEntity> _logs;
   final List<CycleEntity> _completedCycles;
+  final _slowdownByCycle = <DateTime, bool>{};
   static const _engine = CyclePredictionEngine();
+  static const _intelligence = CycleIntelligenceEngine();
 
   DailyLogEntity? logOn(DateTime day) => _logs[civilDate(day)];
 
@@ -123,6 +127,62 @@ class CycleView {
 
   static DateTime moment(CycleEntity cycle) =>
       cycle.confirmedOvulationDate ?? cycle.predictedOvulationDate;
+
+  CycleDayInsight? intelligenceOn(DateTime date, [CycleEntity? resolved]) {
+    final cycle = resolved ?? cycleOn(date);
+    if (cycle == null) return null;
+    final sample = DateTime(date.year, date.month, date.day, 12);
+    return _intelligence.insightForDate(
+      targetDate: sample,
+      cycle: _planningCycle(cycle),
+      history: _completedCycles,
+      logs: data.logs,
+    );
+  }
+
+  List<CycleDayInsight> intelligenceCurve(CycleEntity cycle) =>
+      _intelligence.hormoneCurve(
+        cycle: _planningCycle(cycle),
+        history: _completedCycles,
+        logs: data.logs,
+      );
+
+  bool suggestsSlowingDown(DateTime date, [CycleEntity? resolved]) {
+    final cycle = resolved ?? cycleOn(date);
+    if (cycle == null) return false;
+    final days = civilDaysBetween(date, nextPeriod(cycle));
+    if (days < 1 || days > 4) return false;
+    return _slowdownByCycle.putIfAbsent(
+      civilDate(cycle.startDate),
+      () => intelligenceOn(date, cycle)?.energy.suggestSlowingDown ?? false,
+    );
+  }
+
+  CycleEntity _planningCycle(CycleEntity cycle) {
+    final length = civilDaysBetween(cycle.startDate, nextPeriod(cycle));
+    if (cycle.endDate != null || length == cycle.cycleLength) return cycle;
+    return CycleEntity(
+      id: cycle.id,
+      startDate: cycle.startDate,
+      predictedOvulationDate: cycle.predictedOvulationDate,
+      confirmedOvulationDate: cycle.confirmedOvulationDate,
+      cycleLength: length,
+      lutealPhaseLength: cycle.lutealPhaseLength,
+      lhBasedOvulation: cycle.lhBasedOvulation,
+    );
+  }
+
+  EducationalFertilityIndex fertilityAt(DateTime date, CycleEntity cycle) =>
+      _intelligence.calculateHourlyFertilityIndex(date, moment(cycle));
+
+  List<EducationalFertilityIndex> fertilityHours(
+    DateTime day,
+    CycleEntity cycle,
+  ) => [
+    for (var hour = 0; hour < 24; hour++)
+      if (DateTime(day.year, day.month, day.day, hour).hour == hour)
+        fertilityAt(DateTime(day.year, day.month, day.day, hour), cycle),
+  ];
 
   HourlyFertilityPoint point(DateTime date, CycleEntity cycle) =>
       _engine.calculateHourlyProbability(date, moment(cycle));

@@ -58,7 +58,11 @@ O `CycleIntelligenceEngine` usa a duração do ciclo e a ovulação calculadas p
 
 Sugestões de planejamento são opcionais. O sinal de desaceleração depende de registros em pelo menos três ciclos completos, distribuídos ao longo de três meses, com recorrência de desconforto ou baixa energia nos últimos quatro dias. Um dia sem registro representa falta de observação. Padrões individuais ajudam a refletir sobre a rotina, sem inferir capacidade cognitiva ou desempenho.
 
-Esta etapa disponibiliza a camada de dados e o motor para integração futura nas telas.
+O painel Hoje apresenta o índice horário e abre o planejador. No planejador, é possível explorar os dias de um ciclo e avançar para ciclos estimados. O calendário oferece visualizações mensal e anual. As análises reúnem os últimos seis ciclos completos e destacam registros recorrentes de humor e sintomas por fase.
+
+O diário tem busca sem acentos, navegação entre datas e salvamento automático. Seleções são gravadas ao toque. Campos de texto e métricas são gravados após uma pausa breve na digitação ou ao sair da tela. Se a gravação falhar, o estado da edição fica disponível para tentar novamente.
+
+A fonte [Outfit](https://github.com/google/fonts/tree/main/ofl/outfit) é incluída no app para uso offline, com sua licença OFL.
 
 - [Endotext, The Normal Menstrual Cycle and the Control of Ovulation](https://www.ncbi.nlm.nih.gov/books/NBK279054/)
 - [Jang, Zhang e Elfenbein, 2025](https://doi.org/10.1371/journal.pone.0318576)

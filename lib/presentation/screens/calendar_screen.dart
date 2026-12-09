@@ -24,6 +24,7 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
   DateTime _focus = civilDate(DateTime.now());
   DateTime? _selected;
   bool _editing = false;
+  bool _yearView = false;
   bool _saving = false;
   final _edits = <DateTime, bool>{};
 
@@ -33,6 +34,7 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
       _selected = _focus;
       if (!_editing) _edits.clear();
       _editing = true;
+      _yearView = false;
     });
   }
 
@@ -125,80 +127,113 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(7, 5, 7, 12),
-            child: LayoutBuilder(
-              builder: (context, constraints) => Align(
-                // Integer page widths keep month offsets exact on fractional DPRs.
-                child: SizedBox(
-                  width: constraints.maxWidth.floorToDouble(),
-                  child: TableCalendar<void>(
-                    locale: 'pt_BR',
-                    firstDay: DateTime(1900),
-                    lastDay: DateTime(2200, 12, 31),
-                    focusedDay: _focus,
-                    currentDay: now,
-                    startingDayOfWeek: StartingDayOfWeek.monday,
-                    availableGestures: AvailableGestures.horizontalSwipe,
-                    rowHeight: 47,
-                    daysOfWeekHeight: 28,
-                    sixWeekMonthsEnforced: true,
-                    availableCalendarFormats: const {
-                      CalendarFormat.month: 'Mês',
-                    },
-                    headerStyle: HeaderStyle(
-                      titleCentered: true,
-                      formatButtonVisible: false,
-                      leftChevronIcon: const Icon(
-                        Icons.chevron_left,
-                        color: AppTheme.plum,
-                      ),
-                      rightChevronIcon: const Icon(
-                        Icons.chevron_right,
-                        color: AppTheme.plum,
-                      ),
-                      titleTextStyle: type.titleMedium!,
-                      titleTextFormatter: (date, locale) =>
-                          DateFormat.yMMMM(locale).format(date),
-                    ),
-                    onPageChanged: (focused) =>
-                        setState(() => _focus = civilDate(focused)),
-                    onDaySelected: (selected, focused) =>
-                        _select(selected, focused, view, now),
-                    calendarBuilders: CalendarBuilders<void>(
-                      prioritizedBuilder: (context, day, focused) {
-                        final date = civilDate(day);
-                        final edit = _edits[date];
-                        final original = view.phaseOn(date);
-                        final phase = switch (edit) {
-                          true => CyclePhase.period,
-                          false => CyclePhase.unknown,
-                          null => original,
-                        };
-                        return _DayCell(
-                          key: ValueKey(
-                            'calendar-day-${date.toIso8601String()}',
-                          ),
-                          date: date,
-                          phase: phase,
-                          selected:
-                              _selected != null &&
-                              sameCivilDay(date, _selected!),
-                          today: sameCivilDay(date, now),
-                          outsideMonth: date.month != focused.month,
-                          faded: _editing && date.isAfter(civilDate(now)),
-                          edit: edit,
-                          log: view.logOn(date),
-                        );
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(
+              value: false,
+              label: Text('Mês'),
+              icon: Icon(Icons.calendar_month),
+            ),
+            ButtonSegment(
+              value: true,
+              label: Text('Ano'),
+              icon: Icon(Icons.grid_view),
+            ),
+          ],
+          selected: {_yearView},
+          onSelectionChanged: _saving
+              ? null
+              : (value) => setState(() => _yearView = value.single),
+        ),
+        const SizedBox(height: 12),
+        if (_yearView)
+          _YearCalendar(
+            year: _focus.year,
+            view: view,
+            now: now,
+            onYearChanged: (year) =>
+                setState(() => _focus = DateTime(year, _focus.month)),
+            onMonthSelected: (month) => setState(() {
+              _focus = DateTime(_focus.year, month);
+              _yearView = false;
+            }),
+          )
+        else
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(7, 5, 7, 12),
+              child: LayoutBuilder(
+                builder: (context, constraints) => Align(
+                  // Integer page widths keep month offsets exact on fractional DPRs.
+                  child: SizedBox(
+                    width: constraints.maxWidth.floorToDouble(),
+                    child: TableCalendar<void>(
+                      locale: 'pt_BR',
+                      firstDay: DateTime(1900),
+                      lastDay: DateTime(2200, 12, 31),
+                      focusedDay: _focus,
+                      currentDay: now,
+                      startingDayOfWeek: StartingDayOfWeek.monday,
+                      availableGestures: AvailableGestures.horizontalSwipe,
+                      rowHeight: 47,
+                      daysOfWeekHeight: 28,
+                      sixWeekMonthsEnforced: true,
+                      availableCalendarFormats: const {
+                        CalendarFormat.month: 'Mês',
                       },
+                      headerStyle: HeaderStyle(
+                        titleCentered: true,
+                        formatButtonVisible: false,
+                        leftChevronIcon: const Icon(
+                          Icons.chevron_left,
+                          color: AppTheme.plum,
+                        ),
+                        rightChevronIcon: const Icon(
+                          Icons.chevron_right,
+                          color: AppTheme.plum,
+                        ),
+                        titleTextStyle: type.titleMedium!,
+                        titleTextFormatter: (date, locale) =>
+                            DateFormat.yMMMM(locale).format(date),
+                      ),
+                      onPageChanged: (focused) =>
+                          setState(() => _focus = civilDate(focused)),
+                      onDaySelected: (selected, focused) =>
+                          _select(selected, focused, view, now),
+                      calendarBuilders: CalendarBuilders<void>(
+                        prioritizedBuilder: (context, day, focused) {
+                          final date = civilDate(day);
+                          final edit = _edits[date];
+                          final original = view.phaseOn(date);
+                          final phase = switch (edit) {
+                            true => CyclePhase.period,
+                            false => CyclePhase.unknown,
+                            null => original,
+                          };
+                          return _DayCell(
+                            key: ValueKey(
+                              'calendar-day-${date.toIso8601String()}',
+                            ),
+                            date: date,
+                            phase: phase,
+                            selected:
+                                _selected != null &&
+                                sameCivilDay(date, _selected!),
+                            today: sameCivilDay(date, now),
+                            outsideMonth: date.month != focused.month,
+                            faded: _editing && date.isAfter(civilDate(now)),
+                            edit: edit,
+                            log: view.logOn(date),
+                            slowDown: view.suggestsSlowingDown(date),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
         const SizedBox(height: 15),
         if (_editing) ...[
           Text('Editar menstruação', style: type.titleMedium),
@@ -233,6 +268,19 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
           ],
         ),
         const SizedBox(height: 11),
+        Row(
+          children: [
+            const Icon(Icons.spa_outlined, size: 14, color: AppTheme.lilacInk),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                'Dia de desacelerar · padrão pessoal',
+                style: type.labelSmall,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 11),
         const Wrap(
           spacing: 13,
           runSpacing: 6,
@@ -241,6 +289,237 @@ class CalendarScreenState extends ConsumerState<CalendarScreen> {
             _MarkerLegend(color: AppTheme.rose, label: 'Relação'),
             _MarkerLegend(color: AppTheme.fertile, label: 'Teste de LH'),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+class _YearCalendar extends StatelessWidget {
+  const _YearCalendar({
+    required this.year,
+    required this.view,
+    required this.now,
+    required this.onYearChanged,
+    required this.onMonthSelected,
+  });
+  final int year;
+  final CycleView view;
+  final DateTime now;
+  final ValueChanged<int> onYearChanged;
+  final ValueChanged<int> onMonthSelected;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            tooltip: 'Ano anterior',
+            onPressed: year > 1900 ? () => onYearChanged(year - 1) : null,
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text('$year', style: Theme.of(context).textTheme.titleLarge),
+          IconButton(
+            tooltip: 'Próximo ano',
+            onPressed: year < 2200 ? () => onYearChanged(year + 1) : null,
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = constraints.maxWidth >= 700
+              ? 4
+              : constraints.maxWidth >= 330
+              ? 3
+              : 2;
+          return GridView.builder(
+            key: const ValueKey('calendar-year-grid'),
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: 12,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              mainAxisExtent: 164 * MediaQuery.textScalerOf(context).scale(1),
+            ),
+            itemBuilder: (context, index) => _MonthTile(
+              year: year,
+              month: index + 1,
+              view: view,
+              now: now,
+              onTap: () => onMonthSelected(index + 1),
+            ),
+          );
+        },
+      ),
+    ],
+  );
+}
+
+class _MonthTile extends StatelessWidget {
+  const _MonthTile({
+    required this.year,
+    required this.month,
+    required this.view,
+    required this.now,
+    required this.onTap,
+  });
+  final int year;
+  final int month;
+  final CycleView view;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = DateTime(year, month);
+    final count = DateTime(year, month + 1, 0).day;
+    final offset = first.weekday - 1;
+    final label = DateFormat.MMMM('pt_BR').format(first);
+    final days = List.generate(
+      count,
+      (index) => DateTime(year, month, index + 1),
+    );
+    final phases = [for (final date in days) view.phaseOn(date)];
+    final slowDays = [for (final date in days) view.suggestsSlowingDown(date)];
+    final summaries = <String>[];
+    final slowCount = slowDays.where((value) => value).length;
+    if (slowCount > 0) {
+      summaries.add('$slowCount dias de desacelerar, padrão pessoal');
+    }
+    for (final phase in [
+      CyclePhase.period,
+      CyclePhase.predictedPeriod,
+      CyclePhase.fertile,
+      CyclePhase.ovulation,
+    ]) {
+      final matches = phases.where((value) => value == phase).length;
+      if (matches > 0) summaries.add('$matches dias: ${phase.label}');
+    }
+    return Semantics(
+      button: true,
+      label: '$label de $year. ${summaries.join('. ')}. Abrir mês',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Card(
+        child: InkWell(
+          key: ValueKey('calendar-month-$month'),
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(22),
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: Column(
+              children: [
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    for (final weekday in ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'])
+                      Expanded(
+                        child: Text(
+                          weekday,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 9,
+                            color: AppTheme.muted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                for (var week = 0; week < 6; week++)
+                  Expanded(
+                    child: Row(
+                      children: [
+                        for (var weekday = 0; weekday < 7; weekday++)
+                          Expanded(
+                            child: _miniDay(
+                              week * 7 + weekday - offset,
+                              days,
+                              phases,
+                              slowDays,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniDay(
+    int index,
+    List<DateTime> days,
+    List<CyclePhase> phases,
+    List<bool> slowDays,
+  ) {
+    if (index < 0 || index >= days.length) return const SizedBox.shrink();
+    final date = days[index];
+    final phase = phases[index];
+    final marked =
+        phase == CyclePhase.period ||
+        phase == CyclePhase.predictedPeriod ||
+        phase == CyclePhase.fertile ||
+        phase == CyclePhase.ovulation ||
+        phase == CyclePhase.thermal;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            '${date.day}',
+            style: TextStyle(
+              fontSize: 9,
+              color: AppTheme.ink,
+              fontWeight: sameCivilDay(date, now)
+                  ? FontWeight.w900
+                  : FontWeight.w400,
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 5,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (marked)
+                Container(
+                  width: phase == CyclePhase.ovulation ? 6 : 4,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: phase == CyclePhase.predictedPeriod
+                        ? Colors.transparent
+                        : phase.color,
+                    border: phase == CyclePhase.predictedPeriod
+                        ? Border.all(color: phase.color)
+                        : null,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              if (slowDays[index])
+                const Icon(
+                  Icons.spa_outlined,
+                  size: 5,
+                  color: AppTheme.lilacInk,
+                ),
+            ],
+          ),
         ),
       ],
     );
@@ -258,6 +537,7 @@ class _DayCell extends StatelessWidget {
     required this.faded,
     required this.edit,
     required this.log,
+    required this.slowDown,
   });
 
   final DateTime date;
@@ -268,6 +548,7 @@ class _DayCell extends StatelessWidget {
   final bool faded;
   final bool? edit;
   final DailyLogEntity? log;
+  final bool slowDown;
 
   @override
   Widget build(BuildContext context) {
@@ -289,7 +570,8 @@ class _DayCell extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: '$dateLabel. ${phase.label}${detail.isEmpty ? '' : '. $detail'}',
+      label:
+          '$dateLabel. ${phase.label}${detail.isEmpty ? '' : '. $detail'}${slowDown ? '. Dia de desacelerar, padrão pessoal' : ''}',
       excludeSemantics: true,
       child: Opacity(
         opacity: faded
@@ -336,10 +618,16 @@ class _DayCell extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             SizedBox(
-              height: 5,
+              height: 9,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (slowDown)
+                    const Icon(
+                      Icons.spa_outlined,
+                      size: 9,
+                      color: AppTheme.lilacInk,
+                    ),
                   for (final (color, _) in markers)
                     Container(
                       width: 4,
@@ -503,11 +791,11 @@ class _DayDetails extends ConsumerWidget {
           const SizedBox(height: 13),
           if (cycle != null)
             FertilityTrend(
-              reference: view.point(
+              reference: view.fertilityAt(
                 isToday ? now : DateTime(day.year, day.month, day.day, 12),
                 cycle,
               ),
-              points: view.hours(day, cycle),
+              points: view.fertilityHours(day, cycle),
               isToday: isToday,
               compact: true,
               thermalShift: view.windowClosed(isToday ? now : day, cycle),
@@ -516,6 +804,16 @@ class _DayDetails extends ConsumerWidget {
             const Text(
               'Sem início de ciclo registrado para estimar a tendência neste dia.',
             ),
+          if (view.intelligenceOn(day, cycle)?.energy.suggestSlowingDown ??
+              false) ...[
+            const SizedBox(height: 14),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.spa_outlined, color: AppTheme.lilacInk),
+              title: const Text('Dia de desacelerar'),
+              subtitle: Text(view.intelligenceOn(day, cycle)!.energy.message),
+            ),
+          ],
           const SizedBox(height: 17),
           Text('Registros do dia', style: type.titleMedium),
           const SizedBox(height: 6),

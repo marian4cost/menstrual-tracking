@@ -3,19 +3,21 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../providers/cycle_providers.dart';
+import '../../domain/entities/cycle_intelligence.dart';
 
-String fertilityValue(HourlyFertilityPoint point) =>
-    '${NumberFormat('0.#', 'pt_BR').format(point.probabilityPercentage)}%';
+String _fertilityValue(EducationalFertilityIndex point) =>
+    '${NumberFormat('0', 'pt_BR').format(point.value)} / 100';
 
-String fertilityBand(FertilityLevel level) => switch (level) {
-  FertilityLevel.low => 'Faixa baixa',
-  FertilityLevel.medium => 'Faixa moderada',
-  FertilityLevel.high => 'Faixa alta',
-  FertilityLevel.peak => 'Pico do modelo',
-};
+String _fertilityBand(EducationalFertilityIndex point) {
+  if (!point.isWithinReferenceWindow) return 'Fora da janela do modelo';
+  final hours = point.hoursFromOvulation;
+  if (hours > 0) return 'Após a ovulação estimada';
+  if (hours >= -24) return 'Pico do modelo';
+  if (hours >= -72) return 'Faixa alta do modelo';
+  return 'Faixa moderada do modelo';
+}
 
-String fertilityExplanation(HourlyFertilityPoint point) {
+String _fertilityExplanation(EducationalFertilityIndex point) {
   final hours = point.hoursFromOvulation;
   if (hours < -120) {
     return 'Antes da janela estimada de sobrevivência dos espermatozoides.';
@@ -42,8 +44,8 @@ class FertilityTrend extends StatefulWidget {
     this.thermalShift = false,
   });
 
-  final HourlyFertilityPoint reference;
-  final List<HourlyFertilityPoint> points;
+  final EducationalFertilityIndex reference;
+  final List<EducationalFertilityIndex> points;
   final bool isToday;
   final bool compact;
   final bool thermalShift;
@@ -69,14 +71,16 @@ class _FertilityTrendState extends State<FertilityTrend> {
   Widget build(BuildContext context) {
     final type = Theme.of(context).textTheme;
     final points = widget.points;
-    final selected = _selected;
+    final selected = _selected != null && _selected! < points.length
+        ? _selected
+        : null;
     final point = selected == null ? widget.reference : points[selected];
     final hour = DateFormat('HH:mm', 'pt_BR').format(point.dateTime);
-    final accent = switch (point.fertilityLevel) {
-      FertilityLevel.low => AppTheme.lilacInk,
-      FertilityLevel.medium || FertilityLevel.high => AppTheme.fertile,
-      FertilityLevel.peak => AppTheme.rose,
-    };
+    final accent = !point.isWithinReferenceWindow
+        ? AppTheme.lilacInk
+        : point.hoursFromOvulation >= -24 && point.hoursFromOvulation <= 0
+        ? AppTheme.rose
+        : AppTheme.fertile;
     return Card(
       child: Padding(
         padding: EdgeInsets.all(widget.compact ? 15 : 18),
@@ -86,7 +90,7 @@ class _FertilityTrendState extends State<FertilityTrend> {
             Text('Tendência de concepção', style: type.titleMedium),
             const SizedBox(height: 5),
             Text(
-              '${widget.isToday && selected == null ? 'Agora • ' : ''}$hour · estimativa do modelo',
+              '${widget.isToday && selected == null ? 'Agora • ' : ''}$hour · índice educativo',
               style: type.bodySmall?.copyWith(color: AppTheme.muted),
             ),
             const SizedBox(height: 6),
@@ -95,7 +99,7 @@ class _FertilityTrendState extends State<FertilityTrend> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  fertilityValue(point),
+                  _fertilityValue(point),
                   style: type.displaySmall?.copyWith(color: accent),
                 ),
                 DecoratedBox(
@@ -109,7 +113,7 @@ class _FertilityTrendState extends State<FertilityTrend> {
                       horizontal: 10,
                     ),
                     child: Text(
-                      fertilityBand(point.fertilityLevel),
+                      _fertilityBand(point),
                       style: type.labelMedium?.copyWith(
                         color: accent,
                         fontWeight: FontWeight.w700,
@@ -129,11 +133,12 @@ class _FertilityTrendState extends State<FertilityTrend> {
                     minX: 0,
                     maxX: 23,
                     minY: 0,
-                    maxY: 35,
+                    maxY: 100,
+                    clipData: const FlClipData.all(),
                     borderData: FlBorderData(show: false),
                     gridData: const FlGridData(
                       drawVerticalLine: false,
-                      horizontalInterval: 10,
+                      horizontalInterval: 25,
                     ),
                     titlesData: FlTitlesData(
                       topTitles: const AxisTitles(),
@@ -142,13 +147,9 @@ class _FertilityTrendState extends State<FertilityTrend> {
                         sideTitles: SideTitles(
                           showTitles: !widget.compact,
                           reservedSize: 33,
-                          interval: 10,
-                          getTitlesWidget: (value, meta) => value == 35
-                              ? const SizedBox.shrink()
-                              : Text(
-                                  '${value.toInt()}%',
-                                  style: type.labelSmall,
-                                ),
+                          interval: 25,
+                          getTitlesWidget: (value, meta) =>
+                              Text('${value.toInt()}', style: type.labelSmall),
                         ),
                       ),
                       bottomTitles: AxisTitles(
@@ -197,15 +198,33 @@ class _FertilityTrendState extends State<FertilityTrend> {
                           for (final sample in points)
                             FlSpot(
                               sample.dateTime.hour.toDouble(),
-                              sample.probabilityPercentage,
+                              sample.value,
                             ),
                         ],
                         color: accent,
                         barWidth: 2.5,
-                        dotData: const FlDotData(show: false),
+                        isCurved: true,
+                        preventCurveOverShooting: true,
+                        dotData: FlDotData(
+                          checkToShowDot: (spot, _) =>
+                              spot.x == point.dateTime.hour,
+                          getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                            radius: 4,
+                            color: accent,
+                            strokeColor: Colors.white,
+                            strokeWidth: 1.5,
+                          ),
+                        ),
                         belowBarData: BarAreaData(
                           show: true,
-                          color: accent.withValues(alpha: .10),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              accent.withValues(alpha: .24),
+                              accent.withValues(alpha: .03),
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -246,12 +265,17 @@ class _FertilityTrendState extends State<FertilityTrend> {
                   ),
               ],
             ),
-            Text(fertilityExplanation(point), style: type.bodyMedium),
+            Text(_fertilityExplanation(point), style: type.bodyMedium),
             const SizedBox(height: 6),
+            if (widget.thermalShift) ...[
+              Text(
+                'Janela encerrada pelo padrão térmico no modelo.',
+                style: type.bodySmall?.copyWith(color: AppTheme.muted),
+              ),
+              const SizedBox(height: 5),
+            ],
             Text(
-              widget.thermalShift
-                  ? 'Janela encerrada pelo padrão térmico no modelo. Uso educativo, sem finalidade contraceptiva.'
-                  : 'Interpolação educativa de estudos por dia. Uso exclusivamente informativo.',
+              point.explanation,
               style: type.bodySmall?.copyWith(color: AppTheme.muted),
             ),
           ],
