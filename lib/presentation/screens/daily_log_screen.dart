@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/date_utils.dart';
+import '../../core/theme/app_theme.dart';
 import '../providers/cycle_providers.dart';
+import '../providers/cycle_view.dart';
 
 class DailyLogScreen extends ConsumerStatefulWidget {
   const DailyLogScreen({super.key, required this.date});
@@ -11,434 +17,870 @@ class DailyLogScreen extends ConsumerStatefulWidget {
   ConsumerState<DailyLogScreen> createState() => _DailyLogScreenState();
 }
 
-class _DailyLogScreenState extends ConsumerState<DailyLogScreen> {
-  final _form = GlobalKey<FormState>();
+class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
+    with WidgetsBindingObserver {
+  final _search = TextEditingController();
   final _temperature = TextEditingController();
+  final _water = TextEditingController();
+  final _weight = TextEditingController();
   final _notes = TextEditingController();
-  FlowIntensity _flow = FlowIntensity.none;
-  CervicalMucus _mucus = CervicalMucus.none;
-  LhTestResult _lh = LhTestResult.notTested;
-  Intercourse _intercourse = Intercourse.none;
-  final Set<String> _symptoms = {};
-  final Set<String> _moods = {};
+  final _scroll = ScrollController();
+  final _selections = <String, Set<String>>{};
+  final _legacySymptoms = <String>{};
+  final _legacyMoods = <String>{};
+  final _legacyOptions = <String, Set<String>>{};
+  late DateTime _date;
+  late LocalCycleRepository _repository;
+  DailyLogEntity? _original;
   DateTime? _recordedAt;
-  bool _initialized = false;
+  LhTestResult _lh = LhTestResult.notTested;
+  Timer? _debounce;
+  Future<void> _queue = Future.value();
+  bool _loaded = false;
+  bool _dirty = false;
   bool _saving = false;
+  bool _leaving = false;
+  bool _allowPop = false;
+  bool _disposing = false;
+  int _revision = 0;
+  int _activeWrites = 0;
+  double? _lastWater;
+  double? _lastWeight;
+  double? _lastTemperature;
   String? _error;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _date = civilDate(widget.date);
+    _repository = ref.read(cycleRepositoryProvider);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      unawaited(_commit());
+    }
+  }
 
   @override
   void dispose() {
-    _temperature.dispose();
-    _notes.dispose();
+    _disposing = true;
+    _debounce?.cancel();
+    // Covers removal by a parent route as well as the guarded back navigation.
+    if (_loaded && _dirty && _numericError() == null) {
+      unawaited(_commit());
+    }
+    WidgetsBinding.instance.removeObserver(this);
+    for (final controller in [_search, _temperature, _water, _weight, _notes]) {
+      controller.dispose();
+    }
+    _scroll.dispose();
     super.dispose();
   }
 
-  bool _sameDay(DateTime a, DateTime b) =>
-      a.year == b.year && a.month == b.month && a.day == b.day;
+  String _normalize(String input) {
+    var result = input.toLowerCase().trim();
+    const accents = 'áàâãäéèêëíìîïóòôõöúùûüç';
+    const plain = 'aaaaaeeeeiiiiooooouuuuc';
+    for (var i = 0; i < accents.length; i++) {
+      result = result.replaceAll(accents[i], plain[i]);
+    }
+    return result.replaceAll(RegExp(r'[\u0300-\u036f]'), '');
+  }
 
-  void _load(List<DailyLogEntity> logs) {
-    if (_initialized) return;
-    _initialized = true;
+  void _hydrate(List<DailyLogEntity> logs) {
+    if (_loaded) return;
+    _loaded = true;
+    _original = null;
     for (final log in logs) {
-      if (!_sameDay(log.date, widget.date)) continue;
-      _flow = log.flowIntensity;
-      _mucus = log.cervicalMucus;
-      _lh = log.lhTestResult;
-      _intercourse = log.intercourse;
-      _temperature.text =
-          log.basalBodyTemp?.toStringAsFixed(2).replaceAll('.', ',') ?? '';
-      _notes.text = log.notes;
-      _symptoms.addAll(log.symptoms);
-      _moods.addAll(log.moods);
-      _recordedAt = log.biomarkerRecordedAt;
-      break;
-    }
-  }
-
-  Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await ref
-          .read(cycleRepositoryProvider)
-          .saveLog(
-            DailyLogEntity(
-              date: DateTime(
-                widget.date.year,
-                widget.date.month,
-                widget.date.day,
-              ),
-              flowIntensity: _flow,
-              cervicalMucus: _mucus,
-              lhTestResult: _lh,
-              basalBodyTemp: _temperature.text.trim().isEmpty
-                  ? null
-                  : double.parse(_temperature.text.trim().replaceAll(',', '.')),
-              intercourse: _intercourse,
-              symptoms: _symptoms.toList(),
-              moods: _moods.toList(),
-              notes: _notes.text,
-              biomarkerRecordedAt: _recordedAt,
-            ),
-          );
-      if (mounted) Navigator.of(context).pop();
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () =>
-              _error = 'Não foi possível salvar seu registro. Tente novamente.',
-        );
+      if (sameCivilDay(log.date, _date)) {
+        _original = log;
+        break;
       }
-    } finally {
-      if (mounted) setState(() => _saving = false);
     }
+    final log = _original ?? DailyLogEntity(date: _date);
+    _selections.clear();
+    for (final entry
+        in (log.details?.selections ?? <String, List<String>>{}).entries) {
+      _selections[entry.key] = entry.value.toSet();
+    }
+    void seed(String group, Iterable<String> ids) =>
+        _selections.putIfAbsent(group, () => ids.toSet());
+    seed(
+      'flow',
+      log.flowIntensity == FlowIntensity.none ? [] : [log.flowIntensity.name],
+    );
+    seed(
+      'sex_libido',
+      log.intercourse == Intercourse.none ? [] : [log.intercourse.name],
+    );
+    seed(
+      'tests',
+      log.lhTestResult == LhTestResult.notTested
+          ? []
+          : [
+              log.lhTestResult == LhTestResult.negative
+                  ? 'lh_negative'
+                  : 'lh_positive',
+            ],
+    );
+    // Dry mucus has no equivalent catalog item; keep it in its legacy field.
+    if (log.cervicalMucus != CervicalMucus.dry) {
+      seed('discharge', switch (log.cervicalMucus) {
+        CervicalMucus.eggWhite => ['egg_white'],
+        CervicalMucus.creamy => ['pasty'],
+        CervicalMucus.sticky => ['sticky'],
+        _ => <String>[],
+      });
+    }
+    _legacyOptions.clear();
+    _legacySymptoms
+      ..clear()
+      ..addAll(log.symptoms);
+    _legacyMoods
+      ..clear()
+      ..addAll(log.moods);
+    for (final group in dailyLogCatalog.where(
+      (g) => g.id == 'symptoms' || g.id == 'moods',
+    )) {
+      final legacy = group.id == 'symptoms' ? log.symptoms : log.moods;
+      _legacyOptions[group.id] = legacy
+          .where((v) => !group.options.any((o) => _equivalent(o.label, v)))
+          .toSet();
+      seed(
+        group.id,
+        group.options
+            .where((o) => legacy.any((v) => _equivalent(o.label, v)))
+            .map((o) => o.id),
+      );
+    }
+    _lastTemperature = log.basalBodyTemp;
+    _lastWater = log.details?.waterLiters;
+    _lastWeight = log.details?.weightKg;
+    _temperature.text = _decimal(log.basalBodyTemp);
+    _water.text = _decimal(log.details?.waterLiters);
+    _weight.text = _decimal(log.details?.weightKg);
+    _notes.text = log.notes;
+    _recordedAt = log.biomarkerRecordedAt;
+    _lh = log.lhTestResult;
+    _dirty = false;
+    _error = null;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final data = ref.watch(cycleDataProvider);
-    return Scaffold(
-      appBar: AppBar(title: const Text('Meu registro')),
-      body: data.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, _) => Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Não foi possível carregar seus registros.'),
-              TextButton(
-                onPressed: () => ref.invalidate(cycleDataProvider),
-                child: const Text('Tentar novamente'),
-              ),
-            ],
-          ),
-        ),
-        data: (value) {
-          _load(value.logs);
-          return Form(
-            key: _form,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-              children: [
-                Text(
-                  '${widget.date.day.toString().padLeft(2, '0')} de ${_months[widget.date.month - 1]}',
-                  style: Theme.of(context).textTheme.headlineLarge,
-                ),
-                const SizedBox(height: 24),
-                _section(
-                  'Menstruação',
-                  Icons.water_drop_outlined,
-                  _choices(
-                    FlowIntensity.values,
-                    _flow,
-                    ['Nenhum', 'Escape', 'Leve', 'Médio', 'Intenso'],
-                    (v) => setState(() => _flow = v),
-                    const Color(0xFFA33B62),
-                  ),
-                ),
-                _section(
-                  'Muco cervical',
-                  Icons.opacity_rounded,
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _choices(
-                        CervicalMucus.values,
-                        _mucus,
-                        [
-                          'Não observei',
-                          'Seco',
-                          'Pegajoso',
-                          'Cremoso',
-                          'Clara de ovo',
-                        ],
-                        (v) => setState(() => _mucus = v),
-                        const Color(0xFF256D67),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Transparente e elástico, como clara de ovo, pode indicar aproximação da ovulação.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                _section(
-                  'Teste de ovulação · LH',
-                  Icons.science_outlined,
-                  _choices(
-                    LhTestResult.values,
-                    _lh,
-                    ['Não realizado', 'Negativo', 'Positivo', 'Pico'],
-                    (v) => setState(() => _lh = v),
-                    const Color(0xFF632F49),
-                  ),
-                ),
-                if (_lh == LhTestResult.positive || _lh == LhTestResult.peak)
-                  const Card(
-                    color: Color(0xFFE9E0F3),
-                    child: Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text(
-                        'Um resultado positivo ou pico de LH recalibra a hora estimada de ovulação. Adicione o horário da observação para ajustar a referência.',
-                      ),
-                    ),
-                  ),
-                if (_mucus == CervicalMucus.eggWhite ||
-                    _lh != LhTestResult.notTested ||
-                    _recordedAt != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        OutlinedButton.icon(
-                          icon: const Icon(Icons.schedule_rounded),
-                          label: Text(
-                            _recordedAt == null
-                                ? 'Horário da observação (opcional)'
-                                : 'Observado às ${TimeOfDay.fromDateTime(_recordedAt!).format(context)}',
-                          ),
-                          onPressed: () async {
-                            final time = await showTimePicker(
-                              context: context,
-                              initialTime: _recordedAt == null
-                                  ? TimeOfDay.now()
-                                  : TimeOfDay.fromDateTime(_recordedAt!),
-                            );
-                            if (time != null) {
-                              setState(
-                                () => _recordedAt = DateTime(
-                                  widget.date.year,
-                                  widget.date.month,
-                                  widget.date.day,
-                                  time.hour,
-                                  time.minute,
-                                ),
-                              );
-                            }
-                          },
-                        ),
-                        if (_recordedAt != null)
-                          TextButton(
-                            onPressed: () => setState(() => _recordedAt = null),
-                            child: const Text('Remover horário'),
-                          ),
-                        const Text(
-                          'Horário local da medição de LH ou observação do muco clara de ovo.',
-                          style: TextStyle(fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                _section(
-                  'Temperatura basal',
-                  Icons.thermostat_outlined,
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TextFormField(
-                        controller: _temperature,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Temperatura ao acordar',
-                          hintText: '36,50',
-                          suffixText: '°C',
-                        ),
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return null;
-                          }
-                          final n = double.tryParse(
-                            value.trim().replaceAll(',', '.'),
-                          );
-                          return n == null || !n.isFinite || n < 34 || n > 42
-                              ? 'Informe uma temperatura entre 34 e 42 °C.'
-                              : null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Meça antes de levantar, em horário semelhante. Uma leitura isolada não indica ovulação.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      const SizedBox(height: 16),
-                      SevenDayTemperatureChart(
-                        logs: value.logs,
-                        date: widget.date,
-                      ),
-                    ],
-                  ),
-                ),
-                _section(
-                  'Relação sexual',
-                  Icons.favorite_border_rounded,
-                  _choices(
-                    Intercourse.values,
-                    _intercourse,
-                    ['Não registrei', 'Com proteção', 'Sem proteção'],
-                    (v) => setState(() => _intercourse = v),
-                    const Color(0xFFA33B62),
-                  ),
-                ),
-                _section(
-                  'Sinais do corpo',
-                  Icons.spa_outlined,
-                  _multiChips(
-                    [
-                      ...{
-                        'Cólica',
-                        'Dor de cabeça',
-                        'Inchaço',
-                        'Seios sensíveis',
-                        'Acne',
-                        'Cansaço',
-                        'Dor lombar',
-                        ..._symptoms,
-                      },
-                    ],
-                    _symptoms,
-                    const Color(0xFF256D67),
-                  ),
-                ),
-                _section(
-                  'Meu humor',
-                  Icons.sentiment_satisfied_alt_rounded,
-                  _multiChips(
-                    [
-                      ...{
-                        'Feliz',
-                        'Calma',
-                        'Sensível',
-                        'Ansiosa',
-                        'Irritada',
-                        'Triste',
-                        'Disposta',
-                        ..._moods,
-                      },
-                    ],
-                    _moods,
-                    const Color(0xFF632F49),
-                  ),
-                ),
-                _section(
-                  'Um espaço para você',
-                  Icons.edit_note_rounded,
-                  TextFormField(
-                    controller: _notes,
-                    maxLines: 4,
-                    maxLength: 2000,
-                    decoration: const InputDecoration(
-                      hintText: 'Sono, rotina ou algo que queira lembrar…',
-                      alignLabelWithHint: true,
-                    ),
-                  ),
-                ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                FilledButton.icon(
-                  onPressed: _saving ? null : _save,
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check_rounded),
-                  label: Text(_saving ? 'Salvando…' : 'Salvar meu registro'),
-                ),
-              ],
-            ),
-          );
+  bool _equivalent(String label, String old) {
+    final a = _normalize(label);
+    final b = _normalize(old);
+    return a == b ||
+        (a == 'colicas' && b == 'colica') ||
+        (a == 'dor nas costas' && b == 'dor lombar') ||
+        (a == 'fadiga' && b == 'cansaco') ||
+        (a == 'energetica' && b == 'disposta');
+  }
+
+  String _decimal(double? value) =>
+      value?.toString().replaceAll('.', ',') ?? '';
+  double? _parse(TextEditingController controller) =>
+      double.tryParse(controller.text.trim().replaceAll(',', '.'));
+  String? _validateMetric(
+    TextEditingController c,
+    double min,
+    double max,
+    String label,
+  ) {
+    if (c.text.trim().isEmpty) return null;
+    final value = _parse(c);
+    return value == null || !value.isFinite || value < min || value > max
+        ? '$label: informe de $min a $max.'
+        : null;
+  }
+
+  String? _numericError() =>
+      _validateMetric(_water, 0, 20, 'Água (L)') ??
+      _validateMetric(_weight, 1, 500, 'Peso (kg)') ??
+      _validateMetric(_temperature, 34, 42, 'Temperatura (°C)');
+
+  DailyLogEntity _snapshot() {
+    List<String> legacy(String group, Set<String> values) {
+      final catalog = dailyLogCatalog.firstWhere((g) => g.id == group);
+      return {
+        ...values.where((v) {
+          final matches = catalog.options.where((o) => _equivalent(o.label, v));
+          return matches.isEmpty ||
+              matches.any((o) => _selections[group]?.contains(o.id) ?? false);
+        }),
+        ...catalog.options
+            .where(
+              (o) =>
+                  (_selections[group]?.contains(o.id) ?? false) &&
+                  !values.any((v) => _equivalent(o.label, v)),
+            )
+            .map((o) => o.label),
+      }.toList();
+    }
+
+    double? metric(
+      TextEditingController c,
+      double? previous,
+      double min,
+      double max,
+    ) => _validateMetric(c, min, max, '') == null ? _parse(c) : previous;
+    _lastTemperature = metric(_temperature, _lastTemperature, 34, 42);
+    _lastWater = metric(_water, _lastWater, 0, 20);
+    _lastWeight = metric(_weight, _lastWeight, 1, 500);
+    final flow = _selections['flow'] ?? {};
+    final effectiveFlow = [
+      FlowIntensity.heavy,
+      FlowIntensity.medium,
+      FlowIntensity.light,
+      FlowIntensity.spotting,
+    ].where((value) => flow.contains(value.name));
+    final sex = _selections['sex_libido'] ?? {};
+    final discharge = _selections['discharge'];
+    return DailyLogEntity(
+      date: _date,
+      flowIntensity: effectiveFlow.isEmpty
+          ? FlowIntensity.none
+          : effectiveFlow.first,
+      intercourse: sex.contains('unprotected')
+          ? Intercourse.unprotected
+          : sex.contains('protected')
+          ? Intercourse.protected
+          : Intercourse.none,
+      cervicalMucus: discharge == null
+          ? (_original?.cervicalMucus ?? CervicalMucus.none)
+          : discharge.contains('egg_white')
+          ? CervicalMucus.eggWhite
+          : discharge.contains('pasty')
+          ? CervicalMucus.creamy
+          : discharge.contains('sticky')
+          ? CervicalMucus.sticky
+          : CervicalMucus.none,
+      lhTestResult: _lh,
+      basalBodyTemp: _lastTemperature,
+      notes: _notes.text,
+      symptoms: legacy('symptoms', _legacySymptoms),
+      moods: legacy('moods', _legacyMoods),
+      biomarkerRecordedAt: _recordedAt,
+      details: DailyLogDetails(
+        selections: {
+          for (final entry in _selections.entries)
+            entry.key: entry.value.toList(),
         },
+        waterLiters: _lastWater,
+        weightKg: _lastWeight,
       ),
     );
   }
 
-  Widget _section(String title, IconData icon, Widget child) => Padding(
-    padding: const EdgeInsets.only(bottom: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 21, color: const Color(0xFF632F49)),
-            const SizedBox(width: 8),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+  void _changed({bool immediate = false}) {
+    setState(() {
+      _dirty = true;
+      _revision++;
+    });
+    _debounce?.cancel();
+    if (immediate) {
+      unawaited(_commit(validate: false));
+    } else {
+      _debounce = Timer(
+        const Duration(milliseconds: 550),
+        () => unawaited(_commit()),
+      );
+    }
+  }
+
+  Future<bool> _commit({bool validate = true}) async {
+    _debounce?.cancel();
+    if (!_loaded) return true;
+    final numericError = _numericError();
+    if (validate && numericError != null) {
+      if (mounted && !_disposing) setState(() => _error = numericError);
+      return false;
+    }
+    if (!_dirty) {
+      await _queue;
+      return _error == null;
+    }
+    final snapshot = _snapshot();
+    _activeWrites++;
+    final revision = _revision;
+    var succeeded = false;
+    if (mounted && !_disposing) {
+      setState(() {
+        _saving = true;
+        _error = null;
+      });
+    }
+    final operation = _queue.then((_) async {
+      try {
+        await _repository.saveLog(snapshot);
+        succeeded = true;
+        if (mounted && !_disposing && revision == _revision) {
+          setState(() {
+            _original = snapshot;
+            _dirty = numericError != null;
+            _error = numericError;
+          });
+        }
+      } catch (_) {
+        if (mounted && !_disposing) {
+          setState(() {
+            _dirty = true;
+            _error = 'Não foi possível salvar. Seus ajustes continuam aqui.';
+          });
+        }
+      }
+    });
+    _queue = operation;
+    await operation;
+    _activeWrites--;
+    if (mounted && !_disposing) setState(() => _saving = _activeWrites > 0);
+    return succeeded && numericError == null;
+  }
+
+  Future<void> _leave() async {
+    if (_leaving) return;
+    setState(() => _leaving = true);
+    FocusScope.of(context).unfocus();
+    final saved = await _commit();
+    if (!mounted) return;
+    if (saved) {
+      setState(() => _allowPop = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) Navigator.of(context).pop();
+    } else {
+      setState(() => _leaving = false);
+    }
+  }
+
+  Future<void> _move(int offset) async {
+    if (_leaving) return;
+    final target = addCivilDays(_date, offset);
+    if (target.isAfter(civilDate(DateTime.now()))) return;
+    setState(() => _leaving = true);
+    FocusScope.of(context).unfocus();
+    final saved = await _commit();
+    if (!mounted) return;
+    if (saved) {
+      setState(() {
+        _date = target;
+        _loaded = false;
+        _leaving = false;
+        _query = '';
+        _search.clear();
+      });
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    } else {
+      setState(() => _leaving = false);
+    }
+  }
+
+  void _toggle(String group, String id, bool selected) {
+    unawaited(HapticFeedback.lightImpact());
+    final values = _selections.putIfAbsent(group, () => {});
+    if (group == 'tests') {
+      final prefix = id.startsWith('lh_') ? 'lh_' : 'pregnancy_';
+      values.removeWhere((v) => v.startsWith(prefix));
+      if (selected) values.add(id);
+      if (prefix == 'lh_') {
+        _lh = !selected || id == 'lh_not_tested'
+            ? LhTestResult.notTested
+            : id == 'lh_negative'
+            ? LhTestResult.negative
+            : LhTestResult.positive;
+      }
+    } else {
+      if (selected) {
+        values.add(id);
+      } else {
+        values.remove(id);
+      }
+      if (selected && group == 'sex_libido') {
+        const acts = {'protected', 'unprotected', 'oral', 'anal'};
+        if (id == 'none') {
+          values.removeAll(acts);
+        } else if (acts.contains(id)) {
+          values.remove('none');
+        }
+      }
+      if (selected && ['exercise', 'discharge', 'symptoms'].contains(group)) {
+        final none = group == 'symptoms' ? 'well' : 'none';
+        if (id == none) {
+          values
+            ..clear()
+            ..add(id);
+        } else {
+          values.remove(none);
+        }
+      }
+    }
+    _changed(immediate: true);
+  }
+
+  Future<void> _pickTime() async {
+    final time = await showTimePicker(
+      context: context,
+      initialTime: _recordedAt == null
+          ? TimeOfDay.now()
+          : TimeOfDay.fromDateTime(_recordedAt!),
+    );
+    if (time != null && mounted) {
+      _recordedAt = DateTime(
+        _date.year,
+        _date.month,
+        _date.day,
+        time.hour,
+        time.minute,
+      );
+      _changed(immediate: true);
+    }
+  }
+
+  bool get _canEdit => !_leaving && !_date.isAfter(civilDate(DateTime.now()));
+
+  bool _matches(String text) =>
+      _query.isEmpty || _normalize(text).contains(_query);
+
+  @override
+  Widget build(BuildContext context) {
+    final data = ref.watch(cycleDataProvider);
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_leave());
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Meu registro'),
+          leading: IconButton(
+            tooltip: 'Voltar',
+            onPressed: _leaving ? null : _leave,
+            icon: const Icon(Icons.arrow_back_rounded),
+          ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Center(
+                child: Text(
+                  _saving
+                      ? 'Salvando…'
+                      : _error != null
+                      ? 'Pendente'
+                      : _dirty
+                      ? 'Editando…'
+                      : 'Salvo',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
           ],
         ),
-        const SizedBox(height: 12),
-        child,
-      ],
-    ),
-  );
-
-  Widget _choices<T>(
-    List<T> values,
-    T selected,
-    List<String> labels,
-    ValueChanged<T> change,
-    Color color,
-  ) => Wrap(
-    spacing: 8,
-    runSpacing: 4,
-    children: List.generate(
-      values.length,
-      (i) => ChoiceChip(
-        label: Text(labels[i]),
-        selected: selected == values[i],
-        selectedColor: color.withValues(alpha: .15),
-        onSelected: (_) => change(values[i]),
+        body: data.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, _) => Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Não foi possível carregar seus registros.'),
+                TextButton(
+                  onPressed: () => ref.invalidate(cycleDataProvider),
+                  child: const Text('Tentar novamente'),
+                ),
+              ],
+            ),
+          ),
+          data: (value) {
+            _hydrate(value.logs);
+            final view = CycleView(value);
+            final cycle = view.cycleOn(_date);
+            final today = sameCivilDay(_date, DateTime.now());
+            final groupMatches = dailyLogCatalog
+                .where(
+                  (group) =>
+                      _matches(group.label) ||
+                      group.options.any((o) => _matches(o.label)) ||
+                      (_legacyOptions[group.id]?.any(_matches) ?? false) ||
+                      (group.id == 'tests' && _matches('Pico')) ||
+                      (group.id == 'other' &&
+                          [
+                            'Água',
+                            'Peso',
+                            'Temperatura basal',
+                            'BBT',
+                            'Notas',
+                          ].any(_matches)),
+                )
+                .toList();
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: 'Dia anterior',
+                        onPressed: _leaving ? null : () => _move(-1),
+                        icon: const Icon(Icons.chevron_left_rounded),
+                      ),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            Text(
+                              today
+                                  ? 'Hoje'
+                                  : '${_date.day.toString().padLeft(2, '0')}/${_date.month.toString().padLeft(2, '0')}/${_date.year}',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            Text(
+                              cycle == null
+                                  ? 'Sem ciclo registrado'
+                                  : '${civilDaysBetween(cycle.startDate, _date) + 1}º dia do ciclo${view.isProjected(cycle) ? ' estimado' : ''}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Próximo dia',
+                        onPressed: today || _leaving ? null : () => _move(1),
+                        icon: const Icon(Icons.chevron_right_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: TextField(
+                    key: const ValueKey('diary-search'),
+                    controller: _search,
+                    decoration: InputDecoration(
+                      hintText: 'Buscar sintomas, humor ou métricas',
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Limpar busca',
+                              onPressed: () => setState(() {
+                                _search.clear();
+                                _query = '';
+                              }),
+                              icon: const Icon(Icons.close_rounded),
+                            ),
+                    ),
+                    onChanged: (v) {
+                      setState(() => _query = _normalize(v));
+                      if (_scroll.hasClients) _scroll.jumpTo(0);
+                    },
+                  ),
+                ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                    child: Material(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _error!,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => _commit(),
+                              child: const Text('Tentar salvar'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: ListView(
+                    key: const ValueKey('diary-groups'),
+                    controller: _scroll,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                    children: [
+                      if (_query.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Como você está se sentindo hoje?',
+                                style: Theme.of(context).textTheme.titleLarge,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                '${view.phaseOn(_date).label} · ${_selections.values.fold<int>(0, (n, items) => n + items.length)} sinais registrados',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              const SizedBox(height: 5),
+                              const Text(
+                                'Toque para registrar. Seus ajustes são salvos automaticamente.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (groupMatches.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'Nenhum resultado. Tente outro termo.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ...groupMatches.map(
+                        (group) => _groupCard(group, value.logs),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        onPressed: _leaving ? null : _leave,
+                        icon: const Icon(Icons.check_rounded),
+                        label: const Text('Salvar meu registro'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
+    );
+  }
+
+  Widget _groupCard(DailyLogGroup group, List<DailyLogEntity> logs) {
+    final showAll = _matches(group.label);
+    final options = group.options
+        .where((o) => showAll || _matches(o.label))
+        .toList();
+    final color = group.id == 'flow'
+        ? AppTheme.rose
+        : ['discharge', 'exercise', 'digestion'].contains(group.id)
+        ? AppTheme.fertile
+        : AppTheme.lilacInk;
+    final icon = switch (group.id) {
+      'flow' => Icons.water_drop_outlined,
+      'sex_libido' => Icons.favorite_outline,
+      'moods' => Icons.sentiment_satisfied_alt_rounded,
+      'symptoms' => Icons.spa_outlined,
+      'discharge' => Icons.opacity_rounded,
+      'digestion' => Icons.restaurant_outlined,
+      'tests' => Icons.science_outlined,
+      'exercise' => Icons.directions_run_rounded,
+      _ => Icons.edit_note_rounded,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: color, size: 21),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      group.label,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 7,
+                runSpacing: 5,
+                children: [
+                  ...options.map(
+                    (o) => FilterChip(
+                      key: ValueKey('diary-${group.id}-${o.id}'),
+                      label: Text(o.label),
+                      selected: _selections[group.id]?.contains(o.id) ?? false,
+                      selectedColor: color.withValues(alpha: .15),
+                      shape: const StadiumBorder(),
+                      onSelected: !_canEdit
+                          ? null
+                          : (selected) => _toggle(group.id, o.id, selected),
+                    ),
+                  ),
+                  ...(_legacyOptions[group.id] ?? <String>{})
+                      .where((v) => showAll || _matches(v))
+                      .map(
+                        (label) => FilterChip(
+                          key: ValueKey('diary-legacy-${group.id}-$label'),
+                          label: Text(label),
+                          shape: const StadiumBorder(),
+                          selectedColor: color.withValues(alpha: .15),
+                          selected:
+                              (group.id == 'symptoms'
+                                      ? _legacySymptoms
+                                      : _legacyMoods)
+                                  .contains(label),
+                          onSelected: !_canEdit
+                              ? null
+                              : (selected) {
+                                  final values = group.id == 'symptoms'
+                                      ? _legacySymptoms
+                                      : _legacyMoods;
+                                  selected
+                                      ? values.add(label)
+                                      : values.remove(label);
+                                  unawaited(HapticFeedback.lightImpact());
+                                  _changed(immediate: true);
+                                },
+                        ),
+                      ),
+                  if (group.id == 'tests' && (showAll || _matches('Pico')))
+                    FilterChip(
+                      key: const ValueKey('diary-lh-peak'),
+                      label: const Text('Pico'),
+                      selected: _lh == LhTestResult.peak,
+                      shape: const StadiumBorder(),
+                      selectedColor: color.withValues(alpha: .15),
+                      onSelected: !_canEdit
+                          ? null
+                          : (selected) {
+                              _selections
+                                  .putIfAbsent('tests', () => {})
+                                  .removeWhere((v) => v.startsWith('lh_'));
+                              if (selected) {
+                                _selections['tests']!.add('lh_positive');
+                              }
+                              _lh = selected
+                                  ? LhTestResult.peak
+                                  : LhTestResult.notTested;
+                              unawaited(HapticFeedback.lightImpact());
+                              _changed(immediate: true);
+                            },
+                    ),
+                ],
+              ),
+              if ((group.id == 'tests' || group.id == 'discharge') &&
+                  (_lh != LhTestResult.notTested ||
+                      (_selections['discharge']?.contains('egg_white') ??
+                          false) ||
+                      _recordedAt != null) &&
+                  (_query.isEmpty || showAll || _matches('horário'))) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: !_canEdit ? null : _pickTime,
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: Text(
+                    _recordedAt == null
+                        ? 'Horário da observação (opcional)'
+                        : 'Observado às ${TimeOfDay.fromDateTime(_recordedAt!).format(context)}',
+                  ),
+                ),
+                if (_recordedAt != null)
+                  TextButton(
+                    onPressed: !_canEdit
+                        ? null
+                        : () {
+                            _recordedAt = null;
+                            _changed(immediate: true);
+                          },
+                    child: const Text('Remover horário'),
+                  ),
+              ],
+              if (group.id == 'other') ...[
+                if (showAll || _matches('Água'))
+                  _metricField(_water, 'Água', 'L', 0, 20, 'diary-water'),
+                if (showAll || _matches('Peso'))
+                  _metricField(_weight, 'Peso', 'kg', 1, 500, 'diary-weight'),
+                if (showAll || _matches('Temperatura basal BBT')) ...[
+                  _metricField(
+                    _temperature,
+                    'Temperatura basal',
+                    '°C',
+                    34,
+                    42,
+                    'diary-temperature',
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Meça ao acordar, antes de levantar. Uma leitura isolada não indica ovulação.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  SevenDayTemperatureChart(logs: logs, date: _date),
+                ],
+                if (showAll || _matches('Notas'))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: TextFormField(
+                      key: const ValueKey('diary-notes'),
+                      enabled: _canEdit,
+                      controller: _notes,
+                      minLines: 3,
+                      maxLines: 5,
+                      decoration: const InputDecoration(
+                        labelText: 'Notas',
+                        hintText: 'Sono, rotina ou algo que queira lembrar…',
+                      ),
+                      onChanged: (_) => _changed(),
+                      onTapOutside: (_) {
+                        FocusScope.of(context).unfocus();
+                        unawaited(_commit());
+                      },
+                    ),
+                  ),
+              ],
+              if (group.id == 'flow')
+                const Padding(
+                  padding: EdgeInsets.only(top: 10),
+                  child: Text(
+                    'Se houver mais de um fluxo, a maior intensidade orienta o registro do dia.',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _metricField(
+    TextEditingController controller,
+    String label,
+    String unit,
+    double min,
+    double max,
+    String key,
+  ) => Padding(
+    padding: const EdgeInsets.only(top: 16),
+    child: TextFormField(
+      key: ValueKey(key),
+      enabled: _canEdit,
+      controller: controller,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      decoration: InputDecoration(labelText: label, suffixText: unit),
+      validator: (_) => _validateMetric(controller, min, max, label),
+      onChanged: (_) => _changed(),
+      onFieldSubmitted: (_) => unawaited(_commit()),
+      onTapOutside: (_) {
+        FocusScope.of(context).unfocus();
+        unawaited(_commit());
+      },
     ),
   );
-
-  Widget _multiChips(List<String> values, Set<String> selected, Color color) =>
-      Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        children: values
-            .map(
-              (item) => FilterChip(
-                label: Text(item),
-                selected: selected.contains(item),
-                selectedColor: color.withValues(alpha: .15),
-                onSelected: (on) => setState(() {
-                  on ? selected.add(item) : selected.remove(item);
-                }),
-              ),
-            )
-            .toList(),
-      );
 }
-
-const _months = [
-  'janeiro',
-  'fevereiro',
-  'março',
-  'abril',
-  'maio',
-  'junho',
-  'julho',
-  'agosto',
-  'setembro',
-  'outubro',
-  'novembro',
-  'dezembro',
-];
 
 class SevenDayTemperatureChart extends StatelessWidget {
   const SevenDayTemperatureChart({
