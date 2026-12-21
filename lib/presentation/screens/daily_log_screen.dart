@@ -9,6 +9,7 @@ import '../../core/date_utils.dart';
 import '../../core/theme/app_theme.dart';
 import '../providers/cycle_providers.dart';
 import '../providers/cycle_view.dart';
+import '../widgets/phase_colors.dart';
 
 class DailyLogScreen extends ConsumerStatefulWidget {
   const DailyLogScreen({super.key, required this.date});
@@ -444,9 +445,14 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
   bool _matches(String text) =>
       _query.isEmpty || _normalize(text).contains(_query);
 
+  Duration get _motionDuration => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 180);
+
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(cycleDataProvider);
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return PopScope(
       canPop: _allowPop,
       onPopInvokedWithResult: (didPop, result) {
@@ -460,23 +466,7 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
             onPressed: _leaving ? null : _leave,
             icon: const Icon(Icons.arrow_back_rounded),
           ),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 16),
-              child: Center(
-                child: Text(
-                  _saving
-                      ? 'Salvando…'
-                      : _error != null
-                      ? 'Pendente'
-                      : _dirty
-                      ? 'Editando…'
-                      : 'Salvo',
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-            ),
-          ],
+          actions: [if (data.hasValue) _saveStatus()],
         ),
         body: data.when(
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -496,163 +486,68 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
             _hydrate(value.logs);
             final view = CycleView(value);
             final cycle = view.cycleOn(_date);
+            final phase = view.phaseOn(_date, cycle);
             final today = sameCivilDay(_date, DateTime.now());
-            final groupMatches = dailyLogCatalog
-                .where(
-                  (group) =>
-                      _matches(group.label) ||
-                      group.options.any((o) => _matches(o.label)) ||
-                      (_legacyOptions[group.id]?.any(_matches) ?? false) ||
-                      (group.id == 'tests' && _matches('Pico')) ||
-                      (group.id == 'other' &&
-                          [
-                            'Água',
-                            'Peso',
-                            'Temperatura basal',
-                            'BBT',
-                            'Notas',
-                          ].any(_matches)),
-                )
-                .toList();
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Dia anterior',
-                        onPressed: _leaving ? null : () => _move(-1),
-                        icon: const Icon(Icons.chevron_left_rounded),
-                      ),
-                      Expanded(
-                        child: Column(
-                          children: [
-                            Text(
-                              today
-                                  ? 'Hoje'
-                                  : '${_date.day.toString().padLeft(2, '0')}/${_date.month.toString().padLeft(2, '0')}/${_date.year}',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            Text(
-                              cycle == null
-                                  ? 'Sem ciclo registrado'
-                                  : '${civilDaysBetween(cycle.startDate, _date) + 1}º dia do ciclo${view.isProjected(cycle) ? ' estimado' : ''}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Próximo dia',
-                        onPressed: today || _leaving ? null : () => _move(1),
-                        icon: const Icon(Icons.chevron_right_rounded),
-                      ),
-                    ],
+            final groupMatches = dailyLogCatalog.where(
+              (group) =>
+                  _matches(group.label) ||
+                  group.options.any((o) => _matches(o.label)) ||
+                  (_legacyOptions[group.id]?.any(_matches) ?? false) ||
+                  (group.id == 'tests' && _matches('Pico')) ||
+                  (group.id == 'other' &&
+                      [
+                        'Água',
+                        'Peso',
+                        'Temperatura basal',
+                        'BBT',
+                        'Notas',
+                      ].any(_matches)),
+            );
+            return SafeArea(
+              top: false,
+              bottom: !keyboardVisible,
+              child: Column(
+                children: [
+                  _dateHeader(
+                    today: today,
+                    phase: phase,
+                    cycleDay: cycle == null
+                        ? 'Sem ciclo registrado'
+                        : '${civilDaysBetween(cycle.startDate, _date) + 1}º dia do ciclo${view.isProjected(cycle) ? ' estimado' : ''}',
+                    compact: keyboardVisible,
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                  child: TextField(
-                    key: const ValueKey('diary-search'),
-                    controller: _search,
-                    decoration: InputDecoration(
-                      hintText: 'Buscar sintomas, humor ou métricas',
-                      prefixIcon: const Icon(Icons.search_rounded),
-                      suffixIcon: _query.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: 'Limpar busca',
-                              onPressed: () => setState(() {
-                                _search.clear();
-                                _query = '';
-                              }),
-                              icon: const Icon(Icons.close_rounded),
+                  _searchField(),
+                  _error != null && !keyboardVisible
+                      ? _errorBanner()
+                      : const SizedBox.shrink(),
+                  Expanded(
+                    child: ListView(
+                      key: const ValueKey('diary-groups'),
+                      controller: _scroll,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                      children: [
+                        _error != null && keyboardVisible
+                            ? _errorBanner(inList: true)
+                            : const SizedBox.shrink(),
+                        if (_query.isEmpty) _summary(),
+                        if (groupMatches.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 32),
+                            child: Text(
+                              'Nenhum resultado. Tente outro termo.',
+                              textAlign: TextAlign.center,
                             ),
-                    ),
-                    onChanged: (v) {
-                      setState(() => _query = _normalize(v));
-                      if (_scroll.hasClients) _scroll.jumpTo(0);
-                    },
-                  ),
-                ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                    child: Material(
-                      color: Theme.of(context).colorScheme.errorContainer,
-                      borderRadius: BorderRadius.circular(16),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _error!,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () => _commit(),
-                              child: const Text('Tentar salvar'),
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        for (final group in groupMatches)
+                          _groupCard(group, value.logs),
+                      ],
                     ),
                   ),
-                Expanded(
-                  child: ListView(
-                    key: const ValueKey('diary-groups'),
-                    controller: _scroll,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-                    children: [
-                      if (_query.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Como você está se sentindo hoje?',
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '${view.phaseOn(_date).label} · ${_selections.values.fold<int>(0, (n, items) => n + items.length)} sinais registrados',
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                              const SizedBox(height: 5),
-                              const Text(
-                                'Toque para registrar. Seus ajustes são salvos automaticamente.',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (groupMatches.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text(
-                            'Nenhum resultado. Tente outro termo.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ...groupMatches.map(
-                        (group) => _groupCard(group, value.logs),
-                      ),
-                      const SizedBox(height: 8),
-                      FilledButton.icon(
-                        onPressed: _leaving ? null : _leave,
-                        icon: const Icon(Icons.check_rounded),
-                        label: const Text('Salvar meu registro'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                  if (!keyboardVisible) _saveBar(),
+                ],
+              ),
             );
           },
         ),
@@ -660,16 +555,298 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
     );
   }
 
+  Widget _saveStatus() {
+    final (label, icon, foreground, background) = _saving
+        ? ('Salvando…', Icons.sync_rounded, AppTheme.plum, AppTheme.lavender)
+        : _error != null
+        ? (
+            'Pendente',
+            Icons.error_outline_rounded,
+            AppTheme.flow,
+            AppTheme.flowSoft,
+          )
+        : _dirty
+        ? ('Editando…', Icons.edit_outlined, AppTheme.plum, AppTheme.lavender)
+        : (
+            'Salvo',
+            Icons.check_rounded,
+            AppTheme.follicular,
+            AppTheme.follicularSoft,
+          );
+    return Padding(
+      padding: const EdgeInsets.only(right: 16),
+      child: Semantics(
+        label: label,
+        liveRegion: true,
+        excludeSemantics: true,
+        child: AnimatedContainer(
+          duration: _motionDuration,
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: foreground),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: foreground, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dateHeader({
+    required bool today,
+    required CyclePhase phase,
+    required String cycleDay,
+    required bool compact,
+  }) {
+    final type = Theme.of(context).textTheme;
+    final dateLabel =
+        '${_date.day.toString().padLeft(2, '0')}/${_date.month.toString().padLeft(2, '0')}/${_date.year}';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+      child: AnimatedContainer(
+        duration: _motionDuration,
+        curve: Curves.easeOut,
+        padding: EdgeInsets.symmetric(horizontal: 4, vertical: compact ? 0 : 9),
+        decoration: BoxDecoration(
+          color: phase.fill,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: phase.color.withValues(alpha: .16)),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Dia anterior',
+              onPressed: _leaving ? null : () => _move(-1),
+              color: phase.color,
+              icon: const Icon(Icons.chevron_left_rounded),
+            ),
+            Expanded(
+              child: Column(
+                children: [
+                  Semantics(
+                    header: true,
+                    label: today ? 'Hoje, $dateLabel' : dateLabel,
+                    excludeSemantics: true,
+                    child: Text(
+                      today ? 'Hoje' : dateLabel,
+                      textAlign: TextAlign.center,
+                      style: type.titleLarge,
+                    ),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      phase == CyclePhase.unknown
+                          ? cycleDay
+                          : '${phase.label} · $cycleDay',
+                      style: type.bodySmall?.copyWith(color: phase.color),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Próximo dia',
+              onPressed: today || _leaving ? null : () => _move(1),
+              color: phase.color,
+              icon: const Icon(Icons.chevron_right_rounded),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _searchField() => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+    child: TextField(
+      key: const ValueKey('diary-search'),
+      controller: _search,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: 'Buscar sintomas, humor ou métricas',
+        hintStyle: Theme.of(context).textTheme.bodyMedium,
+        prefixIcon: const Icon(Icons.search_rounded),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: AppTheme.border),
+        ),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Limpar busca',
+                onPressed: () {
+                  setState(() {
+                    _search.clear();
+                    _query = '';
+                  });
+                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                },
+                icon: const Icon(Icons.close_rounded),
+              ),
+      ),
+      onChanged: (v) {
+        setState(() => _query = _normalize(v));
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      },
+    ),
+  );
+
+  Widget _errorBanner({bool inList = false}) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(inList ? 0 : 20, 0, inList ? 0 : 20, 8),
+      child: Material(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 6, 4),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline_rounded, color: colors.onErrorContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _error!,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.onErrorContainer),
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _commit(),
+                child: const Text('Tentar salvar'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _summary() {
+    final type = Theme.of(context).textTheme;
+    final count = dailyLogCatalog.fold<int>(
+      0,
+      (sum, group) => sum + _selectedCount(group),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 8, 2, 15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(
+              'Como você está se sentindo hoje?',
+              style: type.titleLarge,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            count == 1 ? '1 sinal registrado' : '$count sinais registrados',
+            style: type.labelMedium?.copyWith(
+              color: AppTheme.plum,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _saveBar() => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: AppTheme.background,
+      border: Border(top: BorderSide(color: AppTheme.border)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 9, 20, 10),
+      child: SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: _leaving ? null : _leave,
+          icon: const Icon(Icons.check_rounded),
+          label: const Text('Salvar meu registro'),
+        ),
+      ),
+    ),
+  );
+
+  int _selectedCount(DailyLogGroup group) {
+    final selected = _selections[group.id];
+    final legacy = group.id == 'symptoms' ? _legacySymptoms : _legacyMoods;
+    return group.options
+            .where((o) => selected?.contains(o.id) ?? false)
+            .length +
+        (_legacyOptions[group.id]?.where(legacy.contains).length ?? 0);
+  }
+
+  FilterChip _optionChip({
+    required Key key,
+    required String label,
+    required bool selected,
+    required Color color,
+    required Color fill,
+    required ValueChanged<bool>? onSelected,
+  }) => FilterChip(
+    key: key,
+    label: Text(label),
+    selected: selected,
+    backgroundColor: AppTheme.background,
+    selectedColor: fill,
+    checkmarkColor: color,
+    side: BorderSide(
+      color: selected ? color.withValues(alpha: .5) : AppTheme.border,
+    ),
+    labelStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+      color: !_canEdit
+          ? AppTheme.muted
+          : selected
+          ? color
+          : AppTheme.ink,
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    chipAnimationStyle: MediaQuery.disableAnimationsOf(context)
+        ? ChipAnimationStyle(
+            enableAnimation: AnimationStyle.noAnimation,
+            selectAnimation: AnimationStyle.noAnimation,
+            avatarDrawerAnimation: AnimationStyle.noAnimation,
+          )
+        : null,
+    onSelected: onSelected,
+  );
+
   Widget _groupCard(DailyLogGroup group, List<DailyLogEntity> logs) {
     final showAll = _matches(group.label);
     final options = group.options
         .where((o) => showAll || _matches(o.label))
         .toList();
-    final color = group.id == 'flow'
-        ? AppTheme.rose
-        : ['discharge', 'exercise', 'digestion'].contains(group.id)
-        ? AppTheme.fertile
-        : AppTheme.lilacInk;
+    final (color, fill) = switch (group.id) {
+      'flow' || 'sex_libido' => (AppTheme.rose, AppTheme.flowSoft),
+      'discharge' ||
+      'exercise' ||
+      'digestion' => (AppTheme.fertile, AppTheme.fertileSoft),
+      _ => (AppTheme.lilacInk, AppTheme.lavender),
+    };
+    final selectedCount = _selectedCount(group);
+    final legacy = group.id == 'symptoms' ? _legacySymptoms : _legacyMoods;
     final icon = switch (group.id) {
       'flow' => Icons.water_drop_outlined,
       'sex_libido' => Icons.favorite_outline,
@@ -682,37 +859,67 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
       _ => Icons.edit_note_rounded,
     };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      key: ValueKey(group.id),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Card(
+        elevation: 0,
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(icon, color: color, size: 21),
-                  const SizedBox(width: 9),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(9),
+                      child: Icon(icon, color: color, size: 21),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      group.label,
-                      style: Theme.of(context).textTheme.titleMedium,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        group.label,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Semantics(
+                    label: switch (selectedCount) {
+                      0 => null,
+                      1 => '1 sinal registrado',
+                      _ => '$selectedCount sinais registrados',
+                    },
+                    excludeSemantics: true,
+                    child: AnimatedSwitcher(
+                      duration: _motionDuration,
+                      switchInCurve: Curves.easeOut,
+                      child: selectedCount == 0
+                          ? const SizedBox.shrink()
+                          : _groupCount(selectedCount, color, fill),
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
               Wrap(
-                spacing: 7,
-                runSpacing: 5,
+                spacing: 6,
+                runSpacing: 2,
                 children: [
                   ...options.map(
-                    (o) => FilterChip(
+                    (o) => _optionChip(
                       key: ValueKey('diary-${group.id}-${o.id}'),
-                      label: Text(o.label),
+                      label: o.label,
                       selected: _selections[group.id]?.contains(o.id) ?? false,
-                      selectedColor: color.withValues(alpha: .15),
-                      shape: const StadiumBorder(),
+                      color: color,
+                      fill: fill,
                       onSelected: !_canEdit
                           ? null
                           : (selected) => _toggle(group.id, o.id, selected),
@@ -721,37 +928,30 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
                   ...(_legacyOptions[group.id] ?? <String>{})
                       .where((v) => showAll || _matches(v))
                       .map(
-                        (label) => FilterChip(
+                        (label) => _optionChip(
                           key: ValueKey('diary-legacy-${group.id}-$label'),
-                          label: Text(label),
-                          shape: const StadiumBorder(),
-                          selectedColor: color.withValues(alpha: .15),
-                          selected:
-                              (group.id == 'symptoms'
-                                      ? _legacySymptoms
-                                      : _legacyMoods)
-                                  .contains(label),
+                          label: label,
+                          selected: legacy.contains(label),
+                          color: color,
+                          fill: fill,
                           onSelected: !_canEdit
                               ? null
                               : (selected) {
-                                  final values = group.id == 'symptoms'
-                                      ? _legacySymptoms
-                                      : _legacyMoods;
                                   selected
-                                      ? values.add(label)
-                                      : values.remove(label);
+                                      ? legacy.add(label)
+                                      : legacy.remove(label);
                                   unawaited(HapticFeedback.lightImpact());
                                   _changed(immediate: true);
                                 },
                         ),
                       ),
                   if (group.id == 'tests' && (showAll || _matches('Pico')))
-                    FilterChip(
+                    _optionChip(
                       key: const ValueKey('diary-lh-peak'),
-                      label: const Text('Pico'),
+                      label: 'Pico',
                       selected: _lh == LhTestResult.peak,
-                      shape: const StadiumBorder(),
-                      selectedColor: color.withValues(alpha: .15),
+                      color: color,
+                      fill: fill,
                       onSelected: !_canEdit
                           ? null
                           : (selected) {
@@ -854,6 +1054,22 @@ class _DailyLogScreenState extends ConsumerState<DailyLogScreen>
       ),
     );
   }
+
+  Widget _groupCount(int count, Color color, Color fill) => DecoratedBox(
+    key: ValueKey(count),
+    decoration: BoxDecoration(
+      color: fill,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Text(
+        '$count',
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: color, fontWeight: FontWeight.w700),
+      ),
+    ),
+  );
 
   Widget _metricField(
     TextEditingController controller,
