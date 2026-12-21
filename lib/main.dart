@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -74,9 +72,28 @@ class _MainScaffold extends StatefulWidget {
   State<_MainScaffold> createState() => _MainScaffoldState();
 }
 
-class _MainScaffoldState extends State<_MainScaffold> {
+class _MainScaffoldState extends State<_MainScaffold>
+    with SingleTickerProviderStateMixin {
   final _calendar = GlobalKey<CalendarScreenState>();
+  late final _entrance = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: 1,
+  );
   int _tab = 0;
+
+  void _selectTab(int tab) {
+    if (tab == _tab) return;
+    HapticFeedback.selectionClick();
+    setState(() => _tab = tab);
+    if (!MediaQuery.disableAnimationsOf(context)) _entrance.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _entrance.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -108,27 +125,27 @@ class _MainScaffoldState extends State<_MainScaffold> {
     body: SafeArea(
       top: false,
       bottom: false,
-      child: IndexedStack(
-        index: _tab,
-        children: [
-          HomeScreen(
-            onEditPeriod: (date) {
-              _calendar.currentState?.startPeriodEdit(date);
-              setState(() => _tab = 1);
-            },
-          ),
-          CalendarScreen(key: _calendar),
-          const AnalyticsScreen(),
-        ],
+      child: FadeTransition(
+        opacity: _entrance.drive(Tween(begin: .68, end: 1.0)),
+        child: IndexedStack(
+          index: _tab,
+          children: [
+            HomeScreen(
+              onEditPeriod: (date) {
+                _calendar.currentState?.startPeriodEdit(date);
+                _selectTab(1);
+              },
+              onOpenAnalytics: () => _selectTab(2),
+            ),
+            CalendarScreen(key: _calendar),
+            const AnalyticsScreen(),
+          ],
+        ),
       ),
     ),
     bottomNavigationBar: _FloatingNavigation(
       currentTab: _tab,
-      onSelect: (tab) {
-        if (tab == _tab) return;
-        HapticFeedback.selectionClick();
-        setState(() => _tab = tab);
-      },
+      onSelect: _selectTab,
     ),
   );
 }
@@ -148,38 +165,36 @@ class _FloatingNavigation extends StatelessWidget {
         borderRadius: BorderRadius.circular(26),
         boxShadow: const [AppTheme.softShadow],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(26),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: .86),
-              borderRadius: BorderRadius.circular(26),
-              border: Border.all(color: AppTheme.border),
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: const BorderSide(color: AppTheme.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: NavigationBar(
+          animationDuration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          selectedIndex: currentTab,
+          onDestinationSelected: onSelect,
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.today_outlined),
+              selectedIcon: Icon(Icons.today),
+              label: 'Hoje',
             ),
-            child: NavigationBar(
-              selectedIndex: currentTab,
-              onDestinationSelected: onSelect,
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.today_outlined),
-                  selectedIcon: Icon(Icons.today),
-                  label: 'Hoje',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.calendar_month_outlined),
-                  selectedIcon: Icon(Icons.calendar_month),
-                  label: 'Calendário',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.insights_outlined),
-                  selectedIcon: Icon(Icons.insights),
-                  label: 'Análises',
-                ),
-              ],
+            NavigationDestination(
+              icon: Icon(Icons.calendar_month_outlined),
+              selectedIcon: Icon(Icons.calendar_month),
+              label: 'Calendário',
             ),
-          ),
+            NavigationDestination(
+              icon: Icon(Icons.insights_outlined),
+              selectedIcon: Icon(Icons.insights),
+              label: 'Análises',
+            ),
+          ],
         ),
       ),
     ),

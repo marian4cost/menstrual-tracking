@@ -54,9 +54,12 @@ class AnalyticsScreen extends ConsumerWidget {
           return ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
-              Text(
-                'Análises do ciclo',
-                style: Theme.of(context).textTheme.headlineLarge,
+              Semantics(
+                header: true,
+                child: Text(
+                  'Análises do ciclo',
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
               ),
               const SizedBox(height: 16),
               FilledButton.tonalIcon(
@@ -68,37 +71,42 @@ class AnalyticsScreen extends ConsumerWidget {
                 icon: const Icon(Icons.insights_rounded),
                 label: const Text('Explorar hormônios e planejamento'),
               ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Expanded(
-                    child: _metric(
-                      context,
-                      'Ciclo médio',
-                      lengths.isEmpty ? '—' : '${mean.round()} dias',
-                      lengths.isEmpty
-                          ? 'Aguardando ciclos completos'
-                          : '${lengths.length} ciclo(s) observado(s)',
-                      const Color(0xFFE9E0F3),
+              const SizedBox(height: 16),
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _metric(
+                        context,
+                        'Ciclo médio',
+                        lengths.isEmpty ? '—' : '${mean.round()} dias',
+                        lengths.isEmpty
+                            ? 'Aguardando ciclos completos'
+                            : '${lengths.length} ciclo(s) observado(s)',
+                        AppTheme.lavender,
+                        AppTheme.lilacInk,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _metric(
-                      context,
-                      'Variação',
-                      sd == null
-                          ? '—'
-                          : '±${sd.toStringAsFixed(1).replaceAll('.', ',')} dias',
-                      sd == null
-                          ? 'Mínimo de 3 ciclos completos'
-                          : 'Desvio padrão dos ciclos',
-                      const Color(0xFFE0EEEA),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _metric(
+                        context,
+                        'Variação',
+                        sd == null
+                            ? '—'
+                            : '±${sd.toStringAsFixed(1).replaceAll('.', ',')} dias',
+                        sd == null
+                            ? 'Mínimo de 3 ciclos completos'
+                            : 'Desvio padrão dos ciclos',
+                        AppTheme.follicularSoft,
+                        AppTheme.follicular,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
               _panel(
                 context,
                 'Ciclos ao longo do tempo',
@@ -110,6 +118,8 @@ class AnalyticsScreen extends ConsumerWidget {
                       text: 'Ao registrar a próxima menstruação, você começa a construir seu histórico.',
                     )
                   else ...[
+                    _CycleDurationSummary(cycles: recent),
+                    const SizedBox(height: 20),
                     const Wrap(
                       spacing: 16,
                       runSpacing: 8,
@@ -201,22 +211,30 @@ class AnalyticsScreen extends ConsumerWidget {
     String label,
     String value,
     String note,
-    Color color,
+    Color background,
+    Color foreground,
   ) => Container(
     padding: const EdgeInsets.all(16),
-    constraints: const BoxConstraints(minHeight: 150),
     decoration: BoxDecoration(
-      color: color,
-      borderRadius: BorderRadius.circular(24),
+      color: background,
+      border: Border.all(color: AppTheme.border),
+      borderRadius: BorderRadius.circular(20),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12)),
-        const SizedBox(height: 12),
+        Text(
+          label,
+          style: TextStyle(
+            color: foreground,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 6),
         Text(value, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 8),
-        Text(note, style: const TextStyle(fontSize: 11)),
+        const SizedBox(height: 4),
+        Text(note, style: Theme.of(context).textTheme.bodySmall),
       ],
     ),
   );
@@ -232,7 +250,10 @@ class AnalyticsScreen extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: Theme.of(context).textTheme.titleLarge),
+          Semantics(
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          ),
           const SizedBox(height: 5),
           Text(subtitle, style: const TextStyle(fontSize: 12)),
           const SizedBox(height: 20),
@@ -268,6 +289,80 @@ int _days(DateTime a, DateTime b) => DateTime.utc(
 ).difference(DateTime.utc(a.year, a.month, a.day)).inDays;
 String _date(DateTime d) =>
     '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+
+class _CycleDurationSummary extends StatelessWidget {
+  const _CycleDurationSummary({required this.cycles});
+
+  final List<CycleEntity> cycles;
+
+  @override
+  Widget build(BuildContext context) {
+    const labelStyle = TextStyle(
+      color: AppTheme.muted,
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+    );
+    final valueStyle = Theme.of(context).textTheme.titleMedium;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+      decoration: BoxDecoration(
+        color: AppTheme.background,
+        border: Border.all(color: AppTheme.border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          const Row(
+            children: [
+              Expanded(child: Text('Início do ciclo', style: labelStyle)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Duração',
+                  style: labelStyle,
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          for (final cycle in cycles) ...[
+            const Divider(height: 1, color: AppTheme.border),
+            Semantics(
+              container: true,
+              label:
+                  'Início em ${_date(cycle.startDate)}/${cycle.startDate.year}, '
+                  'duração de ${cycle.cycleLength} dias',
+              excludeSemantics: true,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${_date(cycle.startDate)}/${cycle.startDate.year}',
+                        style: valueStyle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${cycle.cycleLength} dias',
+                        style: valueStyle?.copyWith(color: AppTheme.plum),
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 class _CycleLengthChart extends StatelessWidget {
   const _CycleLengthChart({required this.cycles});

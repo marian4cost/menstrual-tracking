@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme/app_theme.dart';
 import '../providers/cycle_providers.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -24,6 +25,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     _cycleLength.dispose();
     _bleedingLength.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickPeriod() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _lastPeriod ?? DateTime.now(),
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now(),
+      helpText: 'Início da última menstruação',
+    );
+    if (date != null && mounted) setState(() => _lastPeriod = date);
   }
 
   Future<void> _save() async {
@@ -66,88 +78,110 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final lastPeriod = _lastPeriod;
+    final dateLabel = lastPeriod == null
+        ? 'Início da última menstruação'
+        : 'Última menstruação: ${lastPeriod.day.toString().padLeft(2, '0')}/'
+              '${lastPeriod.month.toString().padLeft(2, '0')}/${lastPeriod.year}';
+
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
+            constraints: const BoxConstraints(maxWidth: 560),
             child: Form(
               key: _form,
               child: ListView(
-                padding: const EdgeInsets.all(28),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 children: [
-                  const SizedBox(height: 24),
-                  const Icon(
-                    Icons.wb_twilight_rounded,
-                    color: Color(0xFFA33B62),
-                    size: 56,
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Lume',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.displayMedium,
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Configure seu ciclo',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  OutlinedButton.icon(
-                    onPressed: _saving
-                        ? null
-                        : () async {
-                            final date = await showDatePicker(
-                              context: context,
-                              initialDate: _lastPeriod ?? DateTime.now(),
-                              firstDate: DateTime(2000),
-                              lastDate: DateTime.now(),
-                              helpText: 'Início da última menstruação',
-                            );
-                            if (date != null && mounted) {
-                              setState(() => _lastPeriod = date);
-                            }
-                          },
-                    icon: const Icon(Icons.calendar_month_rounded),
-                    label: Text(
-                      _lastPeriod == null
-                          ? 'Início da última menstruação'
-                          : 'Última menstruação: ${_lastPeriod!.day.toString().padLeft(2, '0')}/${_lastPeriod!.month.toString().padLeft(2, '0')}/${_lastPeriod!.year}',
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      gradient: AppTheme.heroGradient,
+                      border: Border.all(color: AppTheme.border),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const CircleAvatar(
+                              radius: 18,
+                              backgroundColor: AppTheme.plum,
+                              child: Icon(
+                                Icons.brightness_3,
+                                color: AppTheme.peach,
+                                size: 19,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text('Lume', style: textTheme.titleLarge),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            'Configure seu ciclo',
+                            style: textTheme.headlineMedium,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _cycleLength,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Duração do ciclo',
-                            suffixText: 'dias',
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          OutlinedButton(
+                            onPressed: _saving ? null : _pickPeriod,
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: AppTheme.flowSoft,
+                              minimumSize: const Size(0, 52),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              side: const BorderSide(color: AppTheme.border),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.calendar_month_rounded,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(child: Text(dateLabel)),
+                                const SizedBox(width: 4),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                ),
+                              ],
+                            ),
                           ),
-                          validator: (v) => _days(v, 21, 40),
-                        ),
+                          const SizedBox(height: 12),
+                          _durationFields(),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _bleedingLength,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Menstruação',
-                            suffixText: 'dias',
-                          ),
-                          validator: (v) => _days(v, 1, 14),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 28),
-                  Text(
-                    'Seu objetivo',
-                    style: Theme.of(context).textTheme.titleLarge,
+                  const SizedBox(height: 20),
+                  Semantics(
+                    header: true,
+                    child: Text('Seu objetivo', style: textTheme.titleLarge),
                   ),
                   const SizedBox(height: 12),
                   ...[
@@ -169,46 +203,88 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       'Evitar gravidez',
                       'Registrar o ciclo sem usar as previsões como contraceptivo.',
                     ),
-                  ].map(
-                    (item) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
+                  ].map((item) {
+                    final selected = _goal == item.$1;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
                       child: Card(
-                        color: _goal == item.$1
-                            ? const Color(0xFFE9E0F3)
-                            : null,
+                        color: selected ? AppTheme.lavender : null,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          side: BorderSide(
+                            color: selected
+                                ? AppTheme.lilacInk
+                                : AppTheme.border,
+                          ),
+                        ),
                         child: ListTile(
-                          selected: _goal == item.$1,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          horizontalTitleGap: 10,
+                          selected: selected,
+                          enabled: !_saving,
+                          selectedColor: AppTheme.lilacInk,
                           onTap: _saving
                               ? null
                               : () => setState(() => _goal = item.$1),
-                          title: Text(item.$3),
+                          title: Text(
+                            item.$3,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
                           subtitle: Text(item.$4),
-                          leading: Icon(item.$2),
+                          leading: CircleAvatar(
+                            radius: 17,
+                            backgroundColor: selected
+                                ? Colors.white
+                                : AppTheme.background,
+                            foregroundColor: selected
+                                ? AppTheme.lilacInk
+                                : AppTheme.muted,
+                            child: Icon(item.$2, size: 19),
+                          ),
                           trailing: Icon(
-                            _goal == item.$1
+                            selected
                                 ? Icons.radio_button_checked
                                 : Icons.radio_button_off,
+                            size: 20,
                           ),
                         ),
                       ),
+                    );
+                  }),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.flowSoft,
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'As previsões são estimativas e não devem ser usadas como método contraceptivo. Seus registros ajudam a acompanhar padrões, sem substituir orientação profissional.',
-                    style: TextStyle(fontSize: 12, height: 1.5),
+                    child: const Text(
+                      'As previsões são estimativas e não devem ser usadas como método contraceptivo. Seus registros ajudam a acompanhar padrões, sem substituir orientação profissional.',
+                      style: TextStyle(
+                        color: AppTheme.ink,
+                        fontSize: 12,
+                        height: 1.5,
+                      ),
+                    ),
                   ),
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 16),
-                      child: Text(
-                        _error!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
                         ),
                       ),
                     ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
                   FilledButton(
                     onPressed: _saving ? null : _save,
                     child: Padding(
@@ -236,6 +312,41 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       ),
     );
   }
+
+  Widget _durationFields() => LayoutBuilder(
+    builder: (context, constraints) {
+      final cycle = TextFormField(
+        controller: _cycleLength,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: 'Duração do ciclo',
+          suffixText: 'dias',
+        ),
+        validator: (v) => _days(v, 21, 40),
+      );
+      final bleeding = TextFormField(
+        controller: _bleedingLength,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: 'Menstruação',
+          suffixText: 'dias',
+        ),
+        validator: (v) => _days(v, 1, 14),
+      );
+      final fieldWidth = MediaQuery.textScalerOf(context).scale(14) * 9.5;
+      if (constraints.maxWidth < 2 * fieldWidth + 12) {
+        return Column(children: [cycle, const SizedBox(height: 12), bleeding]);
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: cycle),
+          const SizedBox(width: 12),
+          Expanded(child: bleeding),
+        ],
+      );
+    },
+  );
 
   String? _days(String? value, int min, int max) {
     final number = int.tryParse(value ?? '');
